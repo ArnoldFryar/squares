@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, usePool, money, fmtTime, shareUrl, PERIOD_SHORT } from '../lib.js';
 import { Board, Matchup, Results, StatusPill, Modal, Toast, Spinner, Legend } from '../components.jsx';
 import { TopBar } from './Home.jsx';
@@ -7,8 +7,10 @@ import { TopBar } from './Home.jsx';
 const PERIODS = ['q1', 'q2', 'q3', 'final'];
 const PERIOD_NAMES = { q1: 'End of Q1', q2: 'Halftime', q3: 'End of Q3', final: 'Final' };
 
-export default function ManagePool() {
+export default function ManagePool({ config, refresh }) {
   const { slug } = useParams();
+  const [params, setParams] = useSearchParams();
+  const confirmed = useRef(false);
   const nav = useNavigate();
   const { data, error, reload } = usePool(`/api/admin/pools/${slug}`, slug);
   const [tab, setTab] = useState('board');
@@ -17,6 +19,26 @@ export default function ManagePool() {
   const [shareOpen, setShareOpen] = useState(false);
   const [toast, setToast] = useState('');
   const clearToast = useCallback(() => setToast(''), []);
+  const [paying, setPaying] = useState(false);
+
+  // Returning from Stripe Checkout.
+  useEffect(() => {
+    const sid = params.get('checkout');
+    if (!sid || confirmed.current) return;
+    confirmed.current = true;
+    setParams({}, { replace: true });
+    if (sid === 'cancelled') {
+      setToast('Checkout cancelled. Your board is saved.');
+      return;
+    }
+    api(`/api/admin/pools/${slug}/checkout/confirm`, { method: 'POST', body: { sessionId: sid } })
+      .then(() => {
+        setToast('Board activated. Share away!');
+        reload();
+        refresh?.();
+      })
+      .catch((e) => setToast(e.message));
+  }, [params, setParams, slug, reload, refresh]);
 
   const run = useCallback(
     async (fn, okMsg) => {
@@ -103,10 +125,38 @@ export default function ManagePool() {
               </div>
               <h1>{pool.name}</h1>
             </div>
-            <div className="row no-print">{primary}</div>
+            <div className="row no-print">{pool.activated ? primary : null}</div>
           </div>
           <Matchup pool={pool} compact />
         </div>
+
+        {!pool.activated && (
+          <div className="card activate">
+            <div>
+              <h2>Activate this board</h2>
+              <div className="small muted" style={{ marginTop: 4 }}>
+                Set everything up first. Players can open the link, but they can't claim squares until the board is active.
+                {config?.billing?.testMode ? ' (Stripe test mode: use card 4242 4242 4242 4242.)' : ''}
+              </div>
+            </div>
+            <button
+              className="btn gold"
+              disabled={paying}
+              onClick={async () => {
+                setPaying(true);
+                try {
+                  const r = await api(`/api/admin/pools/${slug}/checkout`, { method: 'POST' });
+                  window.location.href = r.url;
+                } catch (e) {
+                  setToast(e.message);
+                  setPaying(false);
+                }
+              }}
+            >
+              {paying ? 'Opening checkout…' : `Activate for ${money(config?.billing?.priceCents || 0)}`}
+            </button>
+          </div>
+        )}
 
         <div className="stats">
           <div className="stat">
@@ -456,6 +506,7 @@ function describe(a) {
     case 'score_auto': return `${PERIOD_NAMES[d.period]} score ${d.away}–${d.home}`;
     case 'score_cleared': return `Cleared ${PERIOD_NAMES[d.period]} score`;
     case 'update_settings': return 'Updated settings';
+    case 'activated': return 'Board activated (payment received)';
     default: return a.action;
   }
 }

@@ -5,14 +5,34 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import QRCode from 'qrcode';
 import { initDb, query, tx } from './db.js';
-import { requireAdmin, isAdmin, checkPassword, setSession, clearSession } from './auth.js';
+import { loadUser, requireUser, requireOwner, setSession, clearSession, hashPassword, verifyPassword, normEmail, validEmail, isOwnerEmail, rateLimit } from './auth.js';
+import { billing, freeBoardsLeft, activationForNewPool, createCheckout, confirmSession, settleSession, parseWebhook } from './billing.js';
 import { LEAGUES, listGames, fetchEvent, hasScoresKey } from './scores.js';
 import { PERIODS, newDraw, computeResults, slugify, playerKey, hashToken } from './logic.js';
 
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
+// Stripe webhooks need the raw body, so this route comes before the JSON parser.
+app.post('/api/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }), async (req, res) => {
+  let event;
+  try {
+    event = parseWebhook(req.body, req.headers['stripe-signature']);
+  } catch (err) {
+    return res.status(400).send(`Webhook error: ${err.message}`);
+  }
+  if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
+    const r = await settleSession(event.data.object);
+    if (r?.newlyActivated) {
+      await audit({ query }, r.poolId, 'billing', 'activated', { via: 'webhook' });
+      notify(r.slug);
+    }
+  }
+  res.json({ received: true });
+});
+
 app.use(express.json({ limit: '100kb' }));
+app.use(loadUser);
 
 const bus = new EventEmitter();
 bus.setMaxListeners(0);
@@ -61,6 +81,8 @@ async function loadPoolBundle(pool, { admin = false } = {}) {
       paymentInfo: pool.payment_info,
       game: pool.game_state,
       createdAt: pool.created_at,
+      activated: pool.activated,
+      activation: pool.activation,
     },
     squares: squares.map((s) =>
       admin
@@ -88,8 +110,14 @@ async function loadPoolBundle(pool, { admin = false } = {}) {
 // ---------- Public API ----------
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
-app.get('/api/config', (req, res) => {
-  res.json({ leagues: Object.entries(LEAGUES).map(([id, l]) => ({ id, label: l.label })), liveScores: hasScoresKey(), admin: isAdmin(req) });
+app.get('/api/config', async (req, res) => {
+  const u = req.user;
+  res.json({
+    leagues: Object.entries(LEAGUES).map(([id, l]) => ({ id, label: l.label })),
+    liveScores: hasScoresKey(),
+    billing: { enabled: billing.enabled, priceCents: billing.priceCents, freeBoards: billing.freeBoards, testMode: billing.testMode },
+    user: u ? { id: u.id, email: u.email, name: u.name, isOwner: u.is_owner, freeBoardsLeft: u.is_owner ? null : await freeBoardsLeft(u.id) } : null,
+  });
 });
 
 app.get('/api/pools/:slug', async (req, res) => {
@@ -139,6 +167,7 @@ app.post('/api/pools/:slug/claim', async (req, res) => {
       const { rows } = await q.query('SELECT * FROM pools WHERE slug = $1 FOR UPDATE', [req.params.slug]);
       const pool = rows[0];
       if (!pool) throw Object.assign(new Error('Pool not found'), { status: 404 });
+      if (!pool.activated) throw new Error("This board isn't active yet. The commissioner needs to finish setting it up.");
       if (pool.status !== 'open') throw new Error('This board is locked. Ask the commissioner for help.');
       const taken = await q.query('SELECT idx FROM squares WHERE pool_id = $1 AND idx = ANY($2::smallint[])', [pool.id, indices]);
       if (taken.rows.length) {
@@ -189,18 +218,100 @@ app.post('/api/pools/:slug/release', async (req, res) => {
 });
 
 // ---------- Admin API ----------
-app.post('/api/admin/login', (req, res) => {
-  const r = checkPassword(req, req.body?.password);
-  if (!r.ok) return bad(res, r.error, 401);
-  setSession(req, res);
+// ---------- Accounts ----------
+async function afterLogin(req, res, user) {
+  if (!user.is_owner && isOwnerEmail(user.email)) {
+    await query('UPDATE users SET is_owner = true WHERE id = $1', [user.id]);
+    user.is_owner = true;
+  }
+  if (user.is_owner) await query('UPDATE pools SET owner_id = $1 WHERE owner_id IS NULL', [user.id]);
+  await query('UPDATE users SET last_login_at = now() WHERE id = $1', [user.id]);
+  setSession(req, res, user);
+}
+
+app.post('/api/auth/signup', async (req, res) => {
+  if (!rateLimit(req, 'signup', 10, 60 * 60 * 1000)) return bad(res, 'Too many signups from here. Try again later.', 429);
+  const email = normEmail(req.body?.email);
+  const name = cleanText(req.body?.name, 60);
+  const password = String(req.body?.password || '');
+  if (!validEmail(email)) return bad(res, 'Enter a valid email');
+  if (password.length < 8) return bad(res, 'Password must be at least 8 characters');
+  if (password.length > 200) return bad(res, 'Password is too long');
+  const existing = await query('SELECT id FROM users WHERE email = $1', [email]);
+  if (existing.rows.length) return bad(res, 'An account with that email already exists. Try logging in.', 409);
+  const { rows } = await query(
+    'INSERT INTO users (email, name, password_hash, is_owner) VALUES ($1,$2,$3,$4) RETURNING id, email, name, pw_version, is_owner',
+    [email, name, hashPassword(password), isOwnerEmail(email)],
+  );
+  await afterLogin(req, res, rows[0]);
   res.json({ ok: true });
 });
-app.post('/api/admin/logout', (_req, res) => {
+
+app.post('/api/auth/login', async (req, res) => {
+  if (!rateLimit(req, 'login', 15, 15 * 60 * 1000)) return bad(res, 'Too many attempts. Try again in a few minutes.', 429);
+  const email = normEmail(req.body?.email);
+  const { rows } = await query('SELECT * FROM users WHERE email = $1', [email]);
+  const user = rows[0];
+  if (!user || !verifyPassword(req.body?.password, user.password_hash)) return bad(res, 'Wrong email or password', 401);
+  await afterLogin(req, res, user);
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/logout', (_req, res) => {
   clearSession(res);
   res.json({ ok: true });
 });
 
-app.use('/api/admin', requireAdmin);
+app.post('/api/auth/password', requireUser, async (req, res) => {
+  const next = String(req.body?.next || '');
+  if (next.length < 8) return bad(res, 'New password must be at least 8 characters');
+  const { rows } = await query('SELECT * FROM users WHERE id = $1', [req.user.id]);
+  if (!verifyPassword(req.body?.current, rows[0].password_hash)) return bad(res, 'Current password is wrong', 401);
+  const r = await query(
+    'UPDATE users SET password_hash = $2, pw_version = pw_version + 1 WHERE id = $1 RETURNING id, pw_version',
+    [req.user.id, hashPassword(next)],
+  );
+  setSession(req, res, r.rows[0]);
+  res.json({ ok: true });
+});
+
+app.patch('/api/auth/profile', requireUser, async (req, res) => {
+  await query('UPDATE users SET name = $2 WHERE id = $1', [req.user.id, cleanText(req.body?.name, 60)]);
+  res.json({ ok: true });
+});
+
+// ---------- Owner ----------
+app.get('/api/owner/overview', requireUser, requireOwner, async (_req, res) => {
+  const users = await query(`
+    SELECT u.id, u.email, u.name, u.is_owner, u.created_at, u.last_login_at,
+      (SELECT COUNT(*)::int FROM pools p WHERE p.owner_id = u.id) AS boards,
+      (SELECT COALESCE(SUM(amount_cents),0)::int FROM payments pm WHERE pm.user_id = u.id AND pm.status = 'paid') AS paid_cents
+    FROM users u ORDER BY u.created_at DESC`);
+  const totals = await query(`
+    SELECT
+      (SELECT COUNT(*)::int FROM users) AS users,
+      (SELECT COUNT(*)::int FROM pools) AS boards,
+      (SELECT COUNT(*)::int FROM pools WHERE activation = 'paid') AS paid_boards,
+      (SELECT COALESCE(SUM(amount_cents),0)::int FROM payments WHERE status = 'paid') AS revenue_cents,
+      (SELECT COALESCE(SUM(amount_cents),0)::int FROM payments WHERE status = 'paid' AND paid_at > now() - interval '30 days') AS revenue_30d_cents`);
+  const payments = await query(`
+    SELECT pm.amount_cents, pm.status, pm.created_at, pm.paid_at, u.email, p.name AS pool_name
+    FROM payments pm LEFT JOIN users u ON u.id = pm.user_id LEFT JOIN pools p ON p.id = pm.pool_id
+    ORDER BY pm.created_at DESC LIMIT 50`);
+  res.json({ totals: totals.rows[0], users: users.rows, payments: payments.rows, billing });
+});
+
+app.post('/api/owner/users/:id/reset-password', requireUser, requireOwner, async (req, res) => {
+  const temp = crypto.randomBytes(6).toString('base64url');
+  const { rows } = await query(
+    'UPDATE users SET password_hash = $2, pw_version = pw_version + 1 WHERE id = $1 RETURNING email',
+    [Number(req.params.id), hashPassword(temp)],
+  );
+  if (!rows.length) return bad(res, 'User not found', 404);
+  res.json({ email: rows[0].email, tempPassword: temp });
+});
+
+app.use('/api/admin', requireUser);
 
 app.get('/api/admin/games', async (req, res) => {
   const league = String(req.query.league || 'nfl');
@@ -212,12 +323,15 @@ app.get('/api/admin/games', async (req, res) => {
   }
 });
 
-app.get('/api/admin/pools', async (_req, res) => {
+app.get('/api/admin/pools', async (req, res) => {
+  const all = req.user.is_owner && req.query.all === '1';
   const { rows } = await query(`
-    SELECT p.*,
+    SELECT p.*, u.email AS owner_email,
       (SELECT COUNT(*)::int FROM squares s WHERE s.pool_id = p.id) AS claimed,
       (SELECT COUNT(*)::int FROM squares s WHERE s.pool_id = p.id AND s.paid) AS paid
-    FROM pools p ORDER BY COALESCE(p.game_time, p.created_at) DESC`);
+    FROM pools p LEFT JOIN users u ON u.id = p.owner_id
+    ${all ? '' : 'WHERE p.owner_id = $1'}
+    ORDER BY COALESCE(p.game_time, p.created_at) DESC`, all ? [] : [req.user.id]);
   res.json({
     pools: rows.map((p) => ({
       slug: p.slug,
@@ -231,6 +345,8 @@ app.get('/api/admin/pools', async (_req, res) => {
       claimed: p.claimed,
       paid: p.paid,
       game: p.game_state,
+      activated: p.activated,
+      ownerEmail: all ? p.owner_email : undefined,
     })),
   });
 });
@@ -255,10 +371,12 @@ app.post('/api/admin/pools', async (req, res) => {
   if (total > 100) return bad(res, 'Payouts add up to more than 100%');
   const slug = slugify(name);
   const color = (c) => (/^#[0-9a-f]{6}$/i.test(String(c || '')) ? c : null);
+  const act = await activationForNewPool(req.user);
   const { rows } = await query(
     `INSERT INTO pools (slug, name, league, espn_event_id, game_time, home_team, home_abbr, home_color,
-       away_team, away_abbr, away_color, price_cents, max_per_player, payouts, notes, payment_info)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16) RETURNING *`,
+       away_team, away_abbr, away_color, price_cents, max_per_player, payouts, notes, payment_info,
+       owner_id, activated, activation)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19) RETURNING *`,
     [
       slug, name, league, b.espnEventId ? String(b.espnEventId).slice(0, 20) : null,
       b.gameTime ? new Date(b.gameTime).toISOString() : null,
@@ -266,17 +384,50 @@ app.post('/api/admin/pools', async (req, res) => {
       cleanText(away.name), cleanText(away.abbr || away.name, 5).toUpperCase(), color(away.color),
       Math.max(0, Math.round(Number(b.priceCents) || 0)), Math.max(0, Math.min(100, parseInt(b.maxPerPlayer, 10) || 0)),
       JSON.stringify(payouts), cleanText(b.notes, 1000), cleanText(b.paymentInfo, 500),
+      req.user.id, act.activated, act.activation,
     ],
   );
   await audit({ query }, rows[0].id, 'commissioner', 'create_pool', { name });
-  res.json({ slug });
+  res.json({ slug, activated: act.activated });
 });
 
 async function adminPool(req, res) {
   const pool = await getPool(req.params.slug);
-  if (!pool) bad(res, 'Pool not found', 404);
+  if (!pool || (pool.owner_id !== req.user.id && !req.user.is_owner)) {
+    bad(res, 'Pool not found', 404);
+    return null;
+  }
   return pool;
 }
+
+app.post('/api/admin/pools/:slug/checkout', async (req, res) => {
+  const pool = await adminPool(req, res);
+  if (!pool) return;
+  if (pool.activated) return bad(res, 'This board is already active');
+  try {
+    const url = await createCheckout({ user: req.user, pool, origin: `${req.protocol}://${req.get('host')}` });
+    res.json({ url });
+  } catch (err) {
+    console.error('[checkout]', err.message);
+    bad(res, `Could not start checkout: ${err.message}`, 502);
+  }
+});
+
+app.post('/api/admin/pools/:slug/checkout/confirm', async (req, res) => {
+  const pool = await adminPool(req, res);
+  if (!pool) return;
+  if (pool.activated) return res.json({ ok: true, alreadyActive: true });
+  try {
+    const r = await confirmSession(req.body?.sessionId, pool.id);
+    if (r.newlyActivated) {
+      await audit({ query }, pool.id, 'billing', 'activated', { via: 'checkout' });
+      notify(pool.slug);
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    bad(res, err.message, 402);
+  }
+});
 
 app.get('/api/admin/pools/:slug', async (req, res) => {
   const pool = await adminPool(req, res);
@@ -452,8 +603,8 @@ app.post('/api/admin/pools/:slug/sync', async (req, res) => {
 app.use('/api', (_req, res) => bad(res, 'Not found', 404));
 
 // ---------- Live score poller ----------
-async function syncPool(pool, force = false) {
-  const ev = await fetchEvent(pool.league, pool.espn_event_id);
+async function syncPool(pool, force = false, event = null) {
+  const ev = event || (await fetchEvent(pool.league, pool.espn_event_id));
   await query('UPDATE pools SET game_state=$2::jsonb WHERE id=$1', [
     pool.id,
     JSON.stringify({ state: ev.state, detail: ev.detail, period: ev.period, clock: ev.clock, home: ev.home.score, away: ev.away.score, updatedAt: new Date().toISOString() }),
@@ -493,8 +644,23 @@ async function pollLive() {
          AND (game_time IS NULL OR game_time < now() + interval '30 minutes')
          AND (game_time IS NULL OR game_time > now() - interval '12 hours')`,
     );
-    for (const pool of rows) {
-      await syncPool(pool).catch((err) => console.warn(`[poll] ${pool.slug}: ${err.message}`));
+    // One score lookup per game, shared by every active board on that game.
+    const byGame = new Map();
+    for (const pool of rows.filter((p) => p.activated)) {
+      const k = `${pool.league}:${pool.espn_event_id}`;
+      byGame.set(k, [...(byGame.get(k) || []), pool]);
+    }
+    for (const pools of byGame.values()) {
+      let ev;
+      try {
+        ev = await fetchEvent(pools[0].league, pools[0].espn_event_id);
+      } catch (err) {
+        console.warn(`[poll] ${pools[0].league} game ${pools[0].espn_event_id}: ${err.message}`);
+        continue;
+      }
+      for (const pool of pools) {
+        await syncPool(pool, false, ev).catch((err) => console.warn(`[poll] ${pool.slug}: ${err.message}`));
+      }
     }
   } catch (err) {
     console.warn('[poll]', err.message);

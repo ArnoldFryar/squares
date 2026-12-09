@@ -238,3 +238,20 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-
   .cell.winner .nm { display: none; }
   .cell.winner .wtag { position: static; font-size: 9px; opacity: 1; }
 }
+
+/* Landing */
+.hero { text-align: center; display: grid; gap: 16px; justify-items: center; padding: 6vh 0 2vh; }
+.hero-title { font-size: clamp(32px, 6vw, 56px); line-height: 1.05; letter-spacing: -0.02em; }
+.hero-sub { max-width: 560px; font-size: 17px; margin: 0; }
+.features { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
+.pricing { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; border-color: #1d5c37; background: linear-gradient(180deg, #0f2a1c, var(--bg-2)); }
+.activate { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; border-color: #6b4f00; background: linear-gradient(180deg, #221a03, var(--bg-2)); }
+.success a, .card a:not(.btn) { color: var(--green); }
+.stack > *, .grid2 > *, .wrap > * { min-width: 0; }
+html, body { overflow-x: hidden; }
+@media (max-width: 600px) {
+  .card { padding: 12px; }
+  .board { min-width: 0; grid-template-columns: 18px 24px repeat(10, minmax(0, 1fr)); grid-template-rows: 20px 26px repeat(10, auto); gap: 2px; }
+  .digit { font-size: 13px; border-radius: 5px; }
+  .cell { border-radius: 5px; }
+}

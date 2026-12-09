@@ -1,34 +1,43 @@
 import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import './styles.css';
 import { api } from './lib.js';
 import { Spinner } from './components.jsx';
-import Home, { Login } from './pages/Home.jsx';
+import Home from './pages/Home.jsx';
+import Landing from './pages/Landing.jsx';
+import { AuthForm } from './pages/Auth.jsx';
+import Account from './pages/Account.jsx';
+import Owner from './pages/Owner.jsx';
 import NewPool from './pages/NewPool.jsx';
 import ManagePool from './pages/ManagePool.jsx';
 import PlayerBoard from './pages/PlayerBoard.jsx';
 import TvBoard from './pages/TvBoard.jsx';
 
-function AdminGate({ config, refresh, children }) {
-  const loc = useLocation();
-  if (!config) return <Spinner />;
-  if (!config.admin) return <Login key={loc.pathname} onLogin={refresh} />;
-  return children;
-}
-
 function App() {
   const [config, setConfig] = useState(null);
-  const refresh = useCallback(() => api('/api/config').then(setConfig).catch(() => setConfig({ leagues: [], admin: false })), []);
+  const refresh = useCallback(
+    () => api('/api/config').then(setConfig).catch(() => setConfig({ leagues: [], billing: {}, user: null })),
+    [],
+  );
   useEffect(() => {
     refresh();
   }, [refresh]);
-  const gate = (el) => <AdminGate config={config} refresh={refresh}>{el}</AdminGate>;
+
+  if (!config) return <Spinner />;
+  const user = config.user;
+  const authed = (el) => (user ? el : <Navigate to="/login" replace />);
+  const guest = (el) => (user ? <Navigate to="/" replace /> : el);
+
   return (
     <Routes>
-      <Route path="/" element={gate(<Home onLogout={refresh} />)} />
-      <Route path="/admin/new" element={gate(<NewPool leagues={config?.leagues || []} liveScores={!!config?.liveScores} />)} />
-      <Route path="/admin/p/:slug" element={gate(<ManagePool />)} />
+      <Route path="/" element={user ? <Home config={config} /> : <Landing config={config} />} />
+      <Route path="/login" element={guest(<AuthForm mode="login" onDone={refresh} />)} />
+      <Route path="/signup" element={guest(<AuthForm mode="signup" onDone={refresh} />)} />
+      <Route path="/account" element={authed(<Account config={config} refresh={refresh} />)} />
+      <Route path="/owner" element={authed(user?.isOwner ? <Owner /> : <Navigate to="/" replace />)} />
+      <Route path="/admin/new" element={authed(<NewPool config={config} refresh={refresh} />)} />
+      <Route path="/admin/p/:slug" element={authed(<ManagePool config={config} refresh={refresh} />)} />
       <Route path="/p/:slug" element={<PlayerBoard />} />
       <Route path="/p/:slug/tv" element={<TvBoard />} />
       <Route path="*" element={<Navigate to="/" replace />} />

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, fmtTime } from '../lib.js';
+import { api, fmtTime, money } from '../lib.js';
 import { TopBar } from './Home.jsx';
 
 const PRESETS = {
@@ -11,7 +11,8 @@ const PRESETS = {
 };
 const PERIOD_NAMES = { q1: 'End of Q1', q2: 'Halftime', q3: 'End of Q3', final: 'Final' };
 
-export default function NewPool({ leagues, liveScores }) {
+export default function NewPool({ config, refresh }) {
+  const { leagues, liveScores, billing: bill = {}, user } = config;
   const nav = useNavigate();
   const [league, setLeague] = useState('nfl');
   const [games, setGames] = useState(null);
@@ -77,6 +78,7 @@ export default function NewPool({ leagues, liveScores }) {
           : { home: game.home, away: game.away, gameTime: game.date, espnEventId: game.id }),
       };
       const r = await api('/api/admin/pools', { method: 'POST', body });
+      await refresh();
       nav(`/admin/p/${r.slug}`);
     } catch (ex) {
       setErr(ex.message);
@@ -190,6 +192,13 @@ export default function NewPool({ leagues, liveScores }) {
         </div>
 
         {err && <div className="error">{err}</div>}
+        {bill.enabled && !user.isOwner && (
+          <div className="small muted" style={{ textAlign: 'right' }}>
+            {user.freeBoardsLeft > 0
+              ? 'This board uses your free credit.'
+              : `After you create it, activate this board for ${money(bill.priceCents)} so players can claim squares.`}
+          </div>
+        )}
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button className="btn primary" disabled={busy}>{busy ? 'Creating…' : 'Create pool'}</button>
         </div>

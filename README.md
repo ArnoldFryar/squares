@@ -6,7 +6,9 @@ The app never handles money. Payments happen offline; the commissioner marks squ
 
 ## Features
 
-- **Commissioner dashboard** behind a single password. Run as many pools as you like.
+- **Commissioner accounts**: anyone can sign up with email and password and run their own pools. Players never need an account.
+- **Per-board billing** with Stripe Checkout: a free board allowance, then a flat price per board. Optional; without Stripe keys every board is free.
+- **Owner panel** for the site owner: commissioners, boards, revenue, payments and password resets.
 - **Game picker** for NFL and NBA with live scoring from the [balldontlie](https://www.balldontlie.io) API (free tier works), or enter teams and scores manually.
 - **No-account player flow**: open the link or scan the QR code, tap squares, type a name. Players can release their own unpaid squares while the board is open.
 - **Payment tracking**: paid/unpaid per square or per player, with pot, collected and outstanding totals.
@@ -21,10 +23,10 @@ The app never handles money. Payments happen offline; the commissioner marks squ
 ```bash
 npm install
 npm run build
-ADMIN_PASSWORD=choose-one npm start
+OWNER_EMAIL=you@example.com npm start
 ```
 
-Open http://localhost:3000. With no `DATABASE_URL`, data is stored in an embedded Postgres (PGlite) under `./data`, so it runs on a laptop, Raspberry Pi or NAS with nothing else installed.
+Open http://localhost:3000 and sign up with the owner email to get unlimited boards and the owner panel. With no `DATABASE_URL`, data is stored in an embedded Postgres (PGlite) under `./data`, so it runs on a laptop, Raspberry Pi or NAS with nothing else installed.
 
 For frontend development, run `npm start` in one terminal and `npm run dev` in another (Vite proxies `/api` to port 3000).
 
@@ -33,8 +35,9 @@ For frontend development, run `npm start` in one terminal and `npm run dev` in a
 1. Create a project with a **Postgres** database and a service from this repo.
 2. Set variables on the app service:
    - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}`
-   - `ADMIN_PASSWORD` = your commissioner password
-   - `SESSION_SECRET` = any long random string (optional; keeps logins valid if you change the password)
+   - `OWNER_EMAIL` = the email you'll sign up with as the site owner
+   - `SESSION_SECRET` = any long random string (keeps people logged in across restarts)
+   - `STRIPE_SECRET_KEY` = your Stripe secret key (optional; turns on per-board billing)
    - `BALLDONTLIE_API_KEY` = your balldontlie key (optional; turns on live scoring)
 3. Build command `npm run build`, start command `npm start`, healthcheck path `/api/health`.
 4. Generate a domain and share pool links from the dashboard.
@@ -43,10 +46,14 @@ For frontend development, run `npm start` in one terminal and `npm run dev` in a
 
 | Name | Purpose |
 | --- | --- |
-| `ADMIN_PASSWORD` | Commissioner password. If unset, a temporary one is printed to the logs at startup. |
+| `OWNER_EMAIL` | The account with this email is the site owner: unlimited free boards and the owner panel. |
+| `SESSION_SECRET` | Secret for signing login cookies. Set it, or everyone is logged out on each restart. |
+| `STRIPE_SECRET_KEY` | Enables per-board billing via Stripe Checkout. Use an `sk_test_` key to try it safely. |
+| `STRIPE_WEBHOOK_SECRET` | Optional. Verifies Stripe webhooks at `/api/stripe/webhook` as a backup to the return-page check. |
+| `BOARD_PRICE_CENTS` | Price per board in cents (default 500). |
+| `FREE_BOARDS` | Free boards per commissioner account (default 1). |
 | `DATABASE_URL` | Postgres connection string. If unset, uses PGlite in `DATA_DIR`. |
 | `DATA_DIR` | Folder for the embedded database (default `./data`). |
-| `SESSION_SECRET` | Secret for signing login cookies (default derived from the password). |
 | `PORT` | HTTP port (default 3000). |
 | `BALLDONTLIE_API_KEY` | Enables the game picker and live scoring. Get a free key at balldontlie.io. |
 | `BALLDONTLIE_RPM` | Requests per minute your balldontlie plan allows (default 5, the free tier). |

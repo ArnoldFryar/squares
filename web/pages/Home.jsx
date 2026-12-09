@@ -15,71 +15,55 @@ export function TopBar({ right }) {
   );
 }
 
-export function Login({ onLogin }) {
-  const [password, setPassword] = useState('');
-  const [err, setErr] = useState('');
-  const [busy, setBusy] = useState(false);
-  const submit = async (e) => {
-    e.preventDefault();
-    setBusy(true);
-    setErr('');
-    try {
-      await api('/api/admin/login', { method: 'POST', body: { password } });
-      onLogin();
-    } catch (ex) {
-      setErr(ex.message);
-    } finally {
-      setBusy(false);
-    }
-  };
+export function AccountNav({ user }) {
   return (
     <>
-      <TopBar />
-      <div className="wrap" style={{ maxWidth: 420, paddingTop: '8vh' }}>
-        <form className="card stack" onSubmit={submit}>
-          <div>
-            <h1>Commissioner login</h1>
-            <p className="muted small" style={{ marginBottom: 0 }}>
-              Players don't need to log in. They join from the link you share.
-            </p>
-          </div>
-          <label className="field">
-            Password
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus autoComplete="current-password" />
-          </label>
-          {err && <div className="error">{err}</div>}
-          <button className="btn primary block" disabled={busy || !password}>{busy ? 'Checking…' : 'Log in'}</button>
-        </form>
-      </div>
+      {user?.isOwner && <Link className="btn ghost sm" to="/owner">Owner</Link>}
+      <Link className="btn ghost sm" to="/account">Account</Link>
     </>
   );
 }
 
-export default function Home({ onLogout }) {
+export default function Home({ config }) {
+  const user = config.user;
+  const b = config.billing;
   const [pools, setPools] = useState(null);
+  const [all, setAll] = useState(false);
   const [err, setErr] = useState('');
   const nav = useNavigate();
   useEffect(() => {
-    api('/api/admin/pools').then((d) => setPools(d.pools)).catch((e) => setErr(e.message));
-  }, []);
-  const logout = async () => {
-    await api('/api/admin/logout', { method: 'POST' });
-    onLogout();
-  };
+    setPools(null);
+    api(`/api/admin/pools${all ? '?all=1' : ''}`).then((d) => setPools(d.pools)).catch((e) => setErr(e.message));
+  }, [all]);
+
+  const allowance =
+    !user.isOwner && b.enabled
+      ? user.freeBoardsLeft > 0
+        ? `You have ${user.freeBoardsLeft} free board${user.freeBoardsLeft === 1 ? '' : 's'} left. After that, boards are ${money(b.priceCents)} each.`
+        : `New boards are ${money(b.priceCents)} each. You set it up first and pay when you're ready to share.`
+      : null;
+
   return (
     <>
       <TopBar
         right={
           <>
-            <button className="btn ghost sm" onClick={logout}>Log out</button>
+            <AccountNav user={user} />
             <button className="btn primary sm" onClick={() => nav('/admin/new')}>+ New pool</button>
           </>
         }
       />
       <div className="wrap stack">
         <div className="spread">
-          <h1>Your pools</h1>
+          <h1>{user.name ? `${user.name.split(' ')[0]}'s pools` : 'Your pools'}</h1>
+          {user.isOwner && (
+            <div className="seg">
+              <button className={!all ? 'on' : ''} onClick={() => setAll(false)}>Mine</button>
+              <button className={all ? 'on' : ''} onClick={() => setAll(true)}>All boards</button>
+            </div>
+          )}
         </div>
+        {allowance && <div className="small muted">{allowance}</div>}
         {err && <div className="error">{err}</div>}
         {!pools ? (
           <Spinner />
@@ -97,11 +81,14 @@ export default function Home({ onLogout }) {
             {pools.map((p) => (
               <Link key={p.slug} to={`/admin/p/${p.slug}`} className="card pool-card">
                 <div className="spread">
-                  <StatusPill status={p.status} />
+                  <div className="row">
+                    {p.activated ? <StatusPill status={p.status} /> : <span className="pill gold">Needs activation</span>}
+                  </div>
                   <span className="small muted">{fmtTime(p.gameTime)}</span>
                 </div>
                 <div>
                   <h2 style={{ marginBottom: 6 }}>{p.name}</h2>
+                  {p.ownerEmail && <div className="tiny muted" style={{ marginBottom: 6 }}>{p.ownerEmail}</div>}
                   <div className="row small">
                     <span className="pill gray" style={{ borderColor: teamColor(p.away, '#475569'), textTransform: 'none' }}>{p.away.abbr}</span>
                     <span className="muted">@</span>

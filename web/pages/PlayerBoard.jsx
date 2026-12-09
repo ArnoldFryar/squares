@@ -35,7 +35,7 @@ export default function PlayerBoard() {
   }
   if (!data) return <Spinner />;
   const { pool, summary } = data;
-  const open = pool.status === 'open';
+  const open = pool.status === 'open' && pool.activated;
   const max = pool.maxPerPlayer;
   const room = max ? Math.max(0, max - mine.size) : 100;
 
@@ -45,7 +45,7 @@ export default function PlayerBoard() {
       return;
     }
     if (!open) {
-      setToast('The board is locked');
+      setToast(pool.activated ? 'The board is locked' : "The board isn't open yet");
       return;
     }
     setSelected((prev) => {
@@ -109,6 +109,12 @@ export default function PlayerBoard() {
           </div>
           <Matchup pool={pool} />
         </div>
+
+        {!pool.activated && (
+          <div className="card small" style={{ borderColor: '#6b4f00', background: '#221a03', color: '#fde68a' }}>
+            This board isn't open yet. The commissioner is still setting it up, so check back soon.
+          </div>
+        )}
 
         {myWins.length > 0 && (
           <div className="success">

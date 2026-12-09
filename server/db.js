@@ -104,6 +104,31 @@ async function migrate() {
       detail JSONB
     )`,
     `CREATE INDEX IF NOT EXISTS audit_pool_idx ON audit(pool_id, at DESC)`,
+    `CREATE TABLE IF NOT EXISTS users (
+      id SERIAL PRIMARY KEY,
+      email TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL DEFAULT '',
+      password_hash TEXT NOT NULL,
+      pw_version INTEGER NOT NULL DEFAULT 1,
+      is_owner BOOLEAN NOT NULL DEFAULT false,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      last_login_at TIMESTAMPTZ
+    )`,
+    `ALTER TABLE pools ADD COLUMN IF NOT EXISTS owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE`,
+    `ALTER TABLE pools ADD COLUMN IF NOT EXISTS activated BOOLEAN NOT NULL DEFAULT true`,
+    `ALTER TABLE pools ADD COLUMN IF NOT EXISTS activation TEXT NOT NULL DEFAULT 'legacy'`,
+    `CREATE INDEX IF NOT EXISTS pools_owner_idx ON pools(owner_id)`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS free_used INTEGER NOT NULL DEFAULT 0`,
+    `CREATE TABLE IF NOT EXISTS payments (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      pool_id INTEGER REFERENCES pools(id) ON DELETE SET NULL,
+      stripe_session_id TEXT UNIQUE NOT NULL,
+      amount_cents INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      paid_at TIMESTAMPTZ
+    )`,
   ];
   for (const s of stmts) await impl.query(s, []);
 }
