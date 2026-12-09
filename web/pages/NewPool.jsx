@@ -11,16 +11,12 @@ const PRESETS = {
 };
 const PERIOD_NAMES = { q1: 'End of Q1', q2: 'Halftime', q3: 'End of Q3', final: 'Final' };
 
-function yyyymmdd(d) {
-  return `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-}
-
-export default function NewPool({ leagues }) {
+export default function NewPool({ leagues, liveScores }) {
   const nav = useNavigate();
   const [league, setLeague] = useState('nfl');
   const [games, setGames] = useState(null);
   const [gamesErr, setGamesErr] = useState('');
-  const [manual, setManual] = useState(false);
+  const [manual, setManual] = useState(!liveScores);
   const [game, setGame] = useState(null);
   const [date, setDate] = useState('');
   const [form, setForm] = useState({
@@ -40,7 +36,7 @@ export default function NewPool({ leagues }) {
     if (manual) return;
     setGames(null);
     setGamesErr('');
-    const dates = date ? date.replaceAll('-', '') : league === 'nba' ? yyyymmdd(new Date()) : '';
+    const dates = date ? date.replaceAll('-', '') : '';
     api(`/api/admin/games?league=${league}${dates ? `&dates=${dates}` : ''}`)
       .then((d) => setGames(d.games))
       .catch((e) => {
@@ -99,7 +95,7 @@ export default function NewPool({ leagues }) {
           <div className="spread">
             <h2>1. The game</h2>
             <div className="seg">
-              <button type="button" className={!manual ? 'on' : ''} onClick={() => setManual(false)}>Pick from schedule</button>
+              <button type="button" className={!manual ? 'on' : ''} disabled={!liveScores} onClick={() => setManual(false)}>Pick from schedule</button>
               <button type="button" className={manual ? 'on' : ''} onClick={() => setManual(true)}>Enter manually</button>
             </div>
           </div>
@@ -113,8 +109,8 @@ export default function NewPool({ leagues }) {
                     </button>
                   ))}
                 </div>
-                <input type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{ width: 'auto' }} title="Leave blank for this week" />
-                {date && <button type="button" className="btn ghost sm" onClick={() => setDate('')}>This week</button>}
+                <input type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{ width: 'auto' }} title="Leave blank for the next 7 days" />
+                {date && <button type="button" className="btn ghost sm" onClick={() => setDate('')}>Next 7 days</button>}
               </div>
               <div className="small muted">Picking a scheduled game turns on live scoring, so winners fill in automatically each quarter.</div>
               {gamesErr && <div className="error">{gamesErr}. You can still enter the teams manually.</div>}
@@ -145,7 +141,7 @@ export default function NewPool({ leagues }) {
                 <label className="field">Home abbreviation<input value={form.homeAbbr} onChange={(e) => set('homeAbbr', e.target.value.toUpperCase())} maxLength={5} placeholder="DET" /></label>
               </div>
               <label className="field">Kickoff (optional)<input type="datetime-local" value={form.gameTime} onChange={(e) => set('gameTime', e.target.value)} /></label>
-              <div className="small muted">Manual pools don't have live scoring. You enter scores yourself on the Scores tab.</div>
+              <div className="small muted">{liveScores ? "Manual pools don't have live scoring. You enter scores yourself on the Scores tab." : 'Live scoring is not set up on this server, so enter the teams here and type scores in on the Scores tab.'}</div>
             </div>
           )}
         </div>

@@ -314,7 +314,7 @@ function ScoreRow({ period, data, base, run }) {
         {r.winner ? (
           <div>
             <div style={{ fontWeight: 700, color: 'var(--gold)' }}>{r.winner.name || 'Unclaimed'}</div>
-            <div className="tiny muted">Square {r.winner.idx} · {r.score.source === 'espn' ? 'live' : 'manual'}</div>
+            <div className="tiny muted">Square {r.winner.idx} · {r.score.source === 'manual' ? 'manual' : 'live'}</div>
           </div>
         ) : r.score ? <span className="muted small">Draw numbers first</span> : <span className="dim small">—</span>}
       </td>

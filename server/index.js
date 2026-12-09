@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import QRCode from 'qrcode';
 import { initDb, query, tx } from './db.js';
 import { requireAdmin, isAdmin, checkPassword, setSession, clearSession } from './auth.js';
-import { LEAGUES, listGames, fetchEvent } from './espn.js';
+import { LEAGUES, listGames, fetchEvent, hasScoresKey } from './scores.js';
 import { PERIODS, newDraw, computeResults, slugify, playerKey, hashToken } from './logic.js';
 
 const app = express();
@@ -89,7 +89,7 @@ async function loadPoolBundle(pool, { admin = false } = {}) {
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
 app.get('/api/config', (req, res) => {
-  res.json({ leagues: Object.entries(LEAGUES).map(([id, l]) => ({ id, label: l.label })), admin: isAdmin(req) });
+  res.json({ leagues: Object.entries(LEAGUES).map(([id, l]) => ({ id, label: l.label })), liveScores: hasScoresKey(), admin: isAdmin(req) });
 });
 
 app.get('/api/pools/:slug', async (req, res) => {
@@ -465,8 +465,8 @@ async function syncPool(pool, force = false) {
       const cur = byPeriod.get(period);
       if (cur && (cur.source === 'manual' || (cur.home === s.home && cur.away === s.away))) continue;
       await query(
-        `INSERT INTO scores (pool_id, period, home, away, source) VALUES ($1,$2,$3,$4,'espn')
-         ON CONFLICT (pool_id, period) DO UPDATE SET home=$3, away=$4, source='espn', updated_at=now()`,
+        `INSERT INTO scores (pool_id, period, home, away, source) VALUES ($1,$2,$3,$4,'live')
+         ON CONFLICT (pool_id, period) DO UPDATE SET home=$3, away=$4, source='live', updated_at=now()`,
         [pool.id, period, s.home, s.away],
       );
       await audit({ query }, pool.id, 'live scores', 'score_auto', { period, home: s.home, away: s.away });
@@ -483,7 +483,10 @@ async function syncPool(pool, force = false) {
   return force;
 }
 
+let polling = false;
 async function pollLive() {
+  if (polling || !hasScoresKey()) return;
+  polling = true;
   try {
     const { rows } = await query(
       `SELECT * FROM pools WHERE espn_event_id IS NOT NULL AND status <> 'final'
@@ -495,6 +498,8 @@ async function pollLive() {
     }
   } catch (err) {
     console.warn('[poll]', err.message);
+  } finally {
+    polling = false;
   }
 }
 

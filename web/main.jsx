@@ -27,7 +27,7 @@ function App() {
   return (
     <Routes>
       <Route path="/" element={gate(<Home onLogout={refresh} />)} />
-      <Route path="/admin/new" element={gate(<NewPool leagues={config?.leagues || []} />)} />
+      <Route path="/admin/new" element={gate(<NewPool leagues={config?.leagues || []} liveScores={!!config?.liveScores} />)} />
       <Route path="/admin/p/:slug" element={gate(<ManagePool />)} />
       <Route path="/p/:slug" element={<PlayerBoard />} />
       <Route path="/p/:slug/tv" element={<TvBoard />} />

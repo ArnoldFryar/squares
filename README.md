@@ -7,7 +7,7 @@ The app never handles money. Payments happen offline; the commissioner marks squ
 ## Features
 
 - **Commissioner dashboard** behind a single password. Run as many pools as you like.
-- **Game picker** for NFL, college football and NBA with live scoring from ESPN's public scoreboard, or enter teams and scores manually.
+- **Game picker** for NFL and NBA with live scoring from the [balldontlie](https://www.balldontlie.io) API (free tier works), or enter teams and scores manually.
 - **No-account player flow**: open the link or scan the QR code, tap squares, type a name. Players can release their own unpaid squares while the board is open.
 - **Payment tracking**: paid/unpaid per square or per player, with pot, collected and outstanding totals.
 - **Verifiable draw**: numbers come from a deterministic shuffle of a random seed that is shown to everyone after the draw.
@@ -35,6 +35,7 @@ For frontend development, run `npm start` in one terminal and `npm run dev` in a
    - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}`
    - `ADMIN_PASSWORD` = your commissioner password
    - `SESSION_SECRET` = any long random string (optional; keeps logins valid if you change the password)
+   - `BALLDONTLIE_API_KEY` = your balldontlie key (optional; turns on live scoring)
 3. Build command `npm run build`, start command `npm start`, healthcheck path `/api/health`.
 4. Generate a domain and share pool links from the dashboard.
 
@@ -47,6 +48,8 @@ For frontend development, run `npm start` in one terminal and `npm run dev` in a
 | `DATA_DIR` | Folder for the embedded database (default `./data`). |
 | `SESSION_SECRET` | Secret for signing login cookies (default derived from the password). |
 | `PORT` | HTTP port (default 3000). |
+| `BALLDONTLIE_API_KEY` | Enables the game picker and live scoring. Get a free key at balldontlie.io. |
+| `BALLDONTLIE_RPM` | Requests per minute your balldontlie plan allows (default 5, the free tier). |
 | `POLL_MS` | Live score polling interval in ms (default 30000). |
 
 ## How winners are decided
