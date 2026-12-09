@@ -77,7 +77,7 @@ export async function loadUser(req, _res, next) {
   const s = readSession(req);
   if (s) {
     const { rows } = await query('SELECT id, email, name, pw_version, is_owner FROM users WHERE id = $1', [s.uid]);
-    if (rows[0] && rows[0].pw_version === s.v) req.user = rows[0];
+    if (rows[0] && rows[0].pw_version === s.v) req.user = { ...rows[0], is_owner: isOwnerEmail(rows[0].email) };
   }
   next();
 }

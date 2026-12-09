@@ -220,10 +220,10 @@ app.post('/api/pools/:slug/release', async (req, res) => {
 // ---------- Admin API ----------
 // ---------- Accounts ----------
 async function afterLogin(req, res, user) {
-  if (!user.is_owner && isOwnerEmail(user.email)) {
-    await query('UPDATE users SET is_owner = true WHERE id = $1', [user.id]);
-    user.is_owner = true;
-  }
+  // OWNER_EMAIL is the source of truth for who the owner is.
+  const owner = isOwnerEmail(user.email);
+  if (user.is_owner !== owner) await query('UPDATE users SET is_owner = $2 WHERE id = $1', [user.id, owner]);
+  user.is_owner = owner;
   if (user.is_owner) await query('UPDATE pools SET owner_id = $1 WHERE owner_id IS NULL', [user.id]);
   await query('UPDATE users SET last_login_at = now() WHERE id = $1', [user.id]);
   setSession(req, res, user);
