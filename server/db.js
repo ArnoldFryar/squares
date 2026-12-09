@@ -1,0 +1,109 @@
+// Database layer. Uses Postgres when DATABASE_URL is set (Railway),
+// otherwise an embedded PGlite database on disk (local / Raspberry Pi).
+import fs from 'node:fs';
+import path from 'node:path';
+
+let impl;
+
+export async function initDb() {
+  if (process.env.DATABASE_URL) {
+    const { default: pg } = await import('pg');
+    const ssl = /sslmode=require/.test(process.env.DATABASE_URL) ? { rejectUnauthorized: false } : undefined;
+    const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, ssl, max: 10 });
+    impl = {
+      kind: 'postgres',
+      query: (sql, params) => pool.query(sql, params),
+      async tx(fn) {
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          const result = await fn({ query: (s, p) => client.query(s, p) });
+          await client.query('COMMIT');
+          return result;
+        } catch (err) {
+          await client.query('ROLLBACK').catch(() => {});
+          throw err;
+        } finally {
+          client.release();
+        }
+      },
+    };
+  } else {
+    const { PGlite } = await import('@electric-sql/pglite');
+    const dir = process.env.DATA_DIR || path.resolve('data');
+    fs.mkdirSync(dir, { recursive: true });
+    const db = new PGlite(path.join(dir, 'squares-db'));
+    await db.waitReady;
+    impl = {
+      kind: 'pglite',
+      query: (sql, params) => db.query(sql, params),
+      tx: (fn) => db.transaction((t) => fn({ query: (s, p) => t.query(s, p) })),
+    };
+  }
+  await migrate();
+  return impl.kind;
+}
+
+export const query = (sql, params = []) => impl.query(sql, params);
+export const tx = (fn) => impl.tx(fn);
+
+async function migrate() {
+  const stmts = [
+    `CREATE TABLE IF NOT EXISTS pools (
+      id SERIAL PRIMARY KEY,
+      slug TEXT UNIQUE NOT NULL,
+      name TEXT NOT NULL,
+      league TEXT NOT NULL DEFAULT 'nfl',
+      espn_event_id TEXT,
+      game_time TIMESTAMPTZ,
+      home_team TEXT NOT NULL,
+      home_abbr TEXT NOT NULL,
+      home_color TEXT,
+      away_team TEXT NOT NULL,
+      away_abbr TEXT NOT NULL,
+      away_color TEXT,
+      price_cents INTEGER NOT NULL DEFAULT 0,
+      max_per_player INTEGER NOT NULL DEFAULT 0,
+      payouts JSONB NOT NULL DEFAULT '{"q1":20,"q2":20,"q3":20,"final":40}',
+      status TEXT NOT NULL DEFAULT 'open',
+      row_digits JSONB,
+      col_digits JSONB,
+      draw_seed TEXT,
+      drawn_at TIMESTAMPTZ,
+      notes TEXT NOT NULL DEFAULT '',
+      payment_info TEXT NOT NULL DEFAULT '',
+      game_state JSONB,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )`,
+    `CREATE TABLE IF NOT EXISTS squares (
+      pool_id INTEGER NOT NULL REFERENCES pools(id) ON DELETE CASCADE,
+      idx SMALLINT NOT NULL,
+      player_name TEXT NOT NULL,
+      player_key TEXT NOT NULL,
+      contact TEXT NOT NULL DEFAULT '',
+      claim_token TEXT,
+      paid BOOLEAN NOT NULL DEFAULT false,
+      claimed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (pool_id, idx)
+    )`,
+    `CREATE TABLE IF NOT EXISTS scores (
+      pool_id INTEGER NOT NULL REFERENCES pools(id) ON DELETE CASCADE,
+      period TEXT NOT NULL,
+      home INTEGER NOT NULL,
+      away INTEGER NOT NULL,
+      source TEXT NOT NULL DEFAULT 'manual',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      PRIMARY KEY (pool_id, period)
+    )`,
+    `CREATE TABLE IF NOT EXISTS audit (
+      id SERIAL PRIMARY KEY,
+      pool_id INTEGER NOT NULL REFERENCES pools(id) ON DELETE CASCADE,
+      at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      actor TEXT NOT NULL,
+      action TEXT NOT NULL,
+      detail JSONB
+    )`,
+    `CREATE INDEX IF NOT EXISTS audit_pool_idx ON audit(pool_id, at DESC)`,
+  ];
+  for (const s of stmts) await impl.query(s, []);
+}

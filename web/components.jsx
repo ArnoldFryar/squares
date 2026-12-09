@@ -1,0 +1,199 @@
+import { useEffect } from 'react';
+import { money, PERIOD_SHORT, STATUS_META } from './lib.js';
+
+export const teamColor = (t, fallback) => (t?.color && /^#[0-9a-f]{6}$/i.test(t.color) ? t.color : fallback);
+
+export function Spinner() {
+  return (
+    <div className="loading">
+      <div className="spinner" />
+    </div>
+  );
+}
+
+export function StatusPill({ status }) {
+  const m = STATUS_META[status] || STATUS_META.open;
+  return (
+    <span className={`pill ${m.tone}`}>
+      {status === 'live' && <span className="dot-live" />}
+      {m.label}
+    </span>
+  );
+}
+
+export function Modal({ onClose, children }) {
+  useEffect(() => {
+    const onKey = (e) => e.key === 'Escape' && onClose?.();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}>
+      <div className="modal" role="dialog" aria-modal="true">
+        {children}
+      </div>
+    </div>
+  );
+}
+
+export function Toast({ text, onDone }) {
+  useEffect(() => {
+    if (!text) return undefined;
+    const t = setTimeout(onDone, 2600);
+    return () => clearTimeout(t);
+  }, [text, onDone]);
+  return text ? <div className="toast">{text}</div> : null;
+}
+
+export function Matchup({ pool, compact }) {
+  const g = pool.game;
+  const showScore = g && g.state !== 'pre';
+  const homeC = teamColor(pool.home, '#1d4ed8');
+  const awayC = teamColor(pool.away, '#b91c1c');
+  return (
+    <div className="matchup">
+      <div className="team">
+        <div className="team-badge" style={{ background: awayC }}>{pool.away.abbr}</div>
+        <div style={{ minWidth: 0 }}>
+          <div className="team-name">{pool.away.name}</div>
+          <div className="tiny muted team-hint">Away · across the top</div>
+        </div>
+      </div>
+      <div className="vs">
+        {showScore ? (
+          <div className="team-score num" style={compact ? { fontSize: 26 } : undefined}>
+            {g.away}<span className="dim"> – </span>{g.home}
+          </div>
+        ) : (
+          <div className="muted" style={{ fontWeight: 800 }}>@</div>
+        )}
+        {g?.detail && <div className="tiny muted">{g.detail}</div>}
+      </div>
+      <div className="team right">
+        <div style={{ minWidth: 0 }}>
+          <div className="team-name">{pool.home.name}</div>
+          <div className="tiny muted team-hint">Home · down the side</div>
+        </div>
+        <div className="team-badge" style={{ background: homeC }}>{pool.home.abbr}</div>
+      </div>
+    </div>
+  );
+}
+
+export function Results({ summary }) {
+  return (
+    <div className="results">
+      {summary.results.map((r) => (
+        <div key={r.period} className={`result ${r.winner ? 'won' : ''}`}>
+          <div className="lbl">{r.label}</div>
+          <div className="amt num">{r.pct ? money(r.amount) : '—'}</div>
+          {r.score ? (
+            <>
+              <div className="sc num">
+                {r.score.away} – {r.score.home}
+              </div>
+              <div className="who">{r.winner?.name || (r.winner ? 'Unclaimed square' : 'Waiting on draw')}</div>
+            </>
+          ) : (
+            <div className="sc">{r.pct ? `${r.pct}% of pot` : 'Not paid out'}</div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function shortName(name) {
+  if (!name) return '';
+  return name.length > 14 ? `${name.slice(0, 13)}…` : name;
+}
+
+export function Board({ data, mode = 'view', selected, mine, onCell, showPaid }) {
+  const { pool, squares, summary } = data;
+  const byIdx = new Map(squares.map((s) => [s.idx, s]));
+  const winners = new Map();
+  for (const r of summary.results) {
+    if (r.winner) winners.set(r.winner.idx, [...(winners.get(r.winner.idx) || []), PERIOD_SHORT[r.period]]);
+  }
+  const drawn = Array.isArray(pool.rowDigits) && Array.isArray(pool.colDigits);
+  let currentIdx = null;
+  let hitRow = null;
+  let hitCol = null;
+  if (drawn && pool.game && pool.game.state === 'in') {
+    hitRow = pool.rowDigits.indexOf(pool.game.home % 10);
+    hitCol = pool.colDigits.indexOf(pool.game.away % 10);
+    currentIdx = hitRow * 10 + hitCol;
+  }
+  const homeC = teamColor(pool.home, '#1d4ed8');
+  const awayC = teamColor(pool.away, '#b91c1c');
+  const interactive = mode !== 'view';
+
+  const cells = [];
+  for (let i = 0; i < 100; i++) {
+    const sq = byIdx.get(i);
+    const w = winners.get(i);
+    const isSel = selected?.has(i);
+    const isMine = mine?.has(i);
+    const cls = ['cell'];
+    if (!sq) cls.push('empty');
+    else cls.push('taken');
+    if (isMine) cls.push('mine');
+    if (isSel) cls.push('selected');
+    if (w) cls.push('winner');
+    if (i === currentIdx && !w) cls.push('current');
+    if (!sq && mode === 'player' && pool.status !== 'open') cls.push('locked-empty');
+    const r = Math.floor(i / 10);
+    const c = i % 10;
+    cells.push(
+      <div
+        key={i}
+        className={cls.join(' ')}
+        style={{ gridRow: r + 3, gridColumn: c + 3 }}
+        onClick={interactive ? () => onCell?.(i, sq) : undefined}
+        title={sq ? `${sq.name}${w ? ` · won ${w.join(', ')}` : ''}` : `Square ${i}`}
+        role={interactive ? 'button' : undefined}
+        aria-label={sq ? `Square ${i}, ${sq.name}` : `Square ${i}, open`}
+      >
+        {w && <span className="wtag">{w.join('·')}</span>}
+        {sq ? <span className="nm">{shortName(sq.name)}</span> : <span className="plus">{isSel ? '✓' : pool.status === 'open' ? '+' : ''}</span>}
+        {showPaid && sq && <span className={sq.paid ? 'paid' : 'unpaid'} />}
+      </div>,
+    );
+  }
+
+  return (
+    <div className="board-scroll">
+      <div className={`board ${interactive ? '' : 'readonly'}`}>
+        <div className="corner">{drawn ? '' : 'Numbers drawn when board locks'}</div>
+        <div className="axis-top" style={{ background: awayC }}>{pool.away.name}</div>
+        <div className="axis-side" style={{ background: homeC }}>{pool.home.name}</div>
+        {Array.from({ length: 10 }, (_, c) => (
+          <div key={`c${c}`} className={`digit num ${drawn ? '' : 'unknown'} ${c === hitCol ? 'hit' : ''}`} style={{ gridRow: 2, gridColumn: c + 3 }}>
+            {drawn ? pool.colDigits[c] : '?'}
+          </div>
+        ))}
+        {Array.from({ length: 10 }, (_, r) => (
+          <div key={`r${r}`} className={`digit num ${drawn ? '' : 'unknown'} ${r === hitRow ? 'hit' : ''}`} style={{ gridRow: r + 3, gridColumn: 2 }}>
+            {drawn ? pool.rowDigits[r] : '?'}
+          </div>
+        ))}
+        {cells}
+      </div>
+    </div>
+  );
+}
+
+export function Legend({ admin, player }) {
+  return (
+    <div className="legend">
+      <span><i style={{ background: '#0e1626' }} />Open</span>
+      <span><i style={{ background: '#172238' }} />Taken</span>
+      {player && <span><i style={{ background: '#0f3323', borderColor: '#1f7a48' }} />Yours</span>}
+      {player && <span><i style={{ background: 'var(--green)', borderColor: 'var(--green)' }} />Selected</span>}
+      <span><i style={{ background: 'var(--gold)', borderColor: 'var(--gold)' }} />Winner</span>
+      <span><i style={{ outline: '2px dashed var(--gold)', outlineOffset: 1 }} />Current score</span>
+      {admin && <span><i style={{ background: 'var(--red)', borderRadius: '50%' }} />Unpaid</span>}
+      {admin && <span><i style={{ background: 'var(--green)', borderRadius: '50%' }} />Paid</span>}
+    </div>
+  );
+}

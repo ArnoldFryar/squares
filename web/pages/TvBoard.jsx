@@ -1,0 +1,50 @@
+import { useParams } from 'react-router-dom';
+import { usePool, money, shareUrl } from '../lib.js';
+import { Board, StatusPill, Spinner, teamColor } from '../components.jsx';
+
+export default function TvBoard() {
+  const { slug } = useParams();
+  const { data } = usePool(`/api/pools/${slug}`, slug);
+  if (!data) return <Spinner />;
+  const { pool, summary } = data;
+  const g = pool.game;
+  return (
+    <div className="tv">
+      <Board data={data} mode="view" />
+      <div className="tv-side">
+        <div className="row"><StatusPill status={pool.status} /><span className="muted">{g?.detail}</span></div>
+        <h1 style={{ fontSize: 'clamp(22px, 2.2vw, 34px)' }}>{pool.name}</h1>
+        <div className="card">
+          {[pool.away, pool.home].map((t, i) => (
+            <div key={i} className="spread" style={{ padding: '6px 0' }}>
+              <div className="row">
+                <div className="team-badge" style={{ background: teamColor(t, i ? '#1d4ed8' : '#b91c1c') }}>{t.abbr}</div>
+                <b style={{ fontSize: 18 }}>{t.name}</b>
+              </div>
+              <div className="tv-score num">{g && g.state !== 'pre' ? (i ? g.home : g.away) : <span className="dim">0</span>}</div>
+            </div>
+          ))}
+        </div>
+        <div className="card stack" style={{ gap: 10 }}>
+          <div className="spread"><b>Payouts</b><span className="muted num">Pot {money(summary.pot)}</span></div>
+          {summary.results.map((r) => (
+            <div key={r.period} className="spread" style={{ fontSize: 18 }}>
+              <span className="muted">{r.label}</span>
+              <span>
+                {r.winner ? <b style={{ color: 'var(--gold)' }}>{r.winner.name || 'Unclaimed'}</b> : <span className="num">{r.pct ? money(r.amount) : '—'}</span>}
+              </span>
+            </div>
+          ))}
+        </div>
+        {pool.status === 'open' && (
+          <div className="card" style={{ display: 'grid', justifyItems: 'center', gap: 8 }}>
+            <b>Scan to grab a square</b>
+            <div className="qr" style={{ maxWidth: 200 }}><img src={`/api/pools/${slug}/qr.svg`} alt="" /></div>
+            <div className="small muted mono">{shareUrl(slug).replace(/^https?:\/\//, '')}</div>
+            <div className="muted num">{100 - summary.claimed} squares left · {pool.priceCents ? money(pool.priceCents) : 'free'} each</div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

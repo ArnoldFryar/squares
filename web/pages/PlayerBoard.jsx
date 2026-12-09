@@ -1,0 +1,291 @@
+import { useMemo, useState, useCallback } from 'react';
+import { useParams, Link } from 'react-router-dom';
+import { api, usePool, money, fmtTime, getClaims, saveClaims, getProfile, saveProfile, shareLink } from '../lib.js';
+import { Board, Matchup, Results, StatusPill, Modal, Toast, Spinner, Legend } from '../components.jsx';
+
+export default function PlayerBoard() {
+  const { slug } = useParams();
+  const { data, error, reload } = usePool(`/api/pools/${slug}`, slug);
+  const [selected, setSelected] = useState(() => new Set());
+  const [claims, setClaims] = useState(() => getClaims(slug));
+  const [sheet, setSheet] = useState(false);
+  const [done, setDone] = useState(null);
+  const [toast, setToast] = useState('');
+  const clearToast = useCallback(() => setToast(''), []);
+
+  const taken = useMemo(() => new Set((data?.squares || []).map((s) => s.idx)), [data]);
+  // Drop stale local claims (released or reassigned by the commissioner).
+  const myClaims = useMemo(() => {
+    if (!data) return claims;
+    const byIdx = new Map(data.squares.map((s) => [s.idx, s]));
+    return claims.filter((c) => {
+      const sq = byIdx.get(c.idx);
+      return sq && (!c.name || sq.name === c.name);
+    });
+  }, [claims, data]);
+  const mine = useMemo(() => new Set(myClaims.map((c) => c.idx)), [myClaims]);
+
+  if (error?.status === 404) {
+    return (
+      <div className="wrap empty-state">
+        <h1>Pool not found</h1>
+        <p className="muted">Double-check the link with whoever sent it.</p>
+      </div>
+    );
+  }
+  if (!data) return <Spinner />;
+  const { pool, summary } = data;
+  const open = pool.status === 'open';
+  const max = pool.maxPerPlayer;
+  const room = max ? Math.max(0, max - mine.size) : 100;
+
+  const onCell = (idx, sq) => {
+    if (sq) {
+      setToast(mine.has(idx) ? `Square ${idx} is yours` : `Square ${idx}: ${sq.name}`);
+      return;
+    }
+    if (!open) {
+      setToast('The board is locked');
+      return;
+    }
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) next.delete(idx);
+      else if (next.size >= room) {
+        setToast(max ? `Limit is ${max} squares per player` : 'Limit reached');
+        return prev;
+      } else next.add(idx);
+      return next;
+    });
+  };
+
+  const release = async (c) => {
+    try {
+      await api(`/api/pools/${slug}/release`, { method: 'POST', body: { idx: c.idx, token: c.token } });
+      const next = claims.filter((x) => x.idx !== c.idx);
+      setClaims(next);
+      saveClaims(slug, next);
+      setToast(`Released square ${c.idx}`);
+      reload();
+    } catch (e) {
+      setToast(e.message);
+    }
+  };
+
+  const share = async () => {
+    const r = await shareLink(slug, pool.name);
+    if (r === 'copied') setToast('Link copied');
+  };
+
+  const mySquares = myClaims.slice().sort((a, b) => a.idx - b.idx);
+  const myWins = summary.results.filter((r) => r.winner && mine.has(r.winner.idx));
+
+  return (
+    <>
+      <div className="topbar no-print">
+        <Link to="/" className="brand">
+          <img src="/icon.svg" alt="" />
+          Squares
+        </Link>
+        <button className="btn sm" onClick={share}>Share</button>
+      </div>
+      <div className="wrap stack">
+        <div className="card stack">
+          <div className="spread">
+            <div className="stack" style={{ gap: 4 }}>
+              <div className="row">
+                <StatusPill status={pool.status} />
+                {pool.gameTime && <span className="small muted">{fmtTime(pool.gameTime)}</span>}
+              </div>
+              <h1>{pool.name}</h1>
+            </div>
+            <div className="row small muted">
+              <span><b className="num" style={{ color: 'var(--text)' }}>{pool.priceCents ? money(pool.priceCents) : 'Free'}</b> / square</span>
+              <span>·</span>
+              <span><b className="num" style={{ color: 'var(--text)' }}>{summary.claimed}</b>/100 taken</span>
+              <span>·</span>
+              <span>Pot <b className="num" style={{ color: 'var(--text)' }}>{money(summary.pot)}</b></span>
+            </div>
+          </div>
+          <Matchup pool={pool} />
+        </div>
+
+        {myWins.length > 0 && (
+          <div className="success">
+            🏆 You hit {myWins.map((r) => `${r.label} (${money(r.amount)})`).join(', ')}. See the commissioner to collect.
+          </div>
+        )}
+
+        <div className="card">
+          <div className="card-title">
+            <h2>The board</h2>
+            <span className="small muted">
+              {open ? (max ? `Pick up to ${max} · tap to select` : 'Tap open squares to select') : pool.rowDigits ? 'Numbers are drawn' : 'Board locked · numbers coming'}
+            </span>
+          </div>
+          <Board data={data} mode="player" selected={selected} mine={mine} onCell={onCell} />
+          <Legend player />
+        </div>
+
+        <div className="card">
+          <div className="card-title">
+            <h2>Payouts</h2>
+            <span className="small muted">Last digit of each team's score</span>
+          </div>
+          <Results summary={summary} />
+        </div>
+
+        {mySquares.length > 0 && (
+          <div className="card">
+            <div className="card-title">
+              <h2>Your squares</h2>
+              <span className="small muted num">{mySquares.length} · {money(mySquares.length * pool.priceCents)}</span>
+            </div>
+            <div className="row">
+              {mySquares.map((c) => {
+                const r = Math.floor(c.idx / 10);
+                const col = c.idx % 10;
+                const nums = pool.rowDigits ? `${pool.away.abbr} ${pool.colDigits[col]} · ${pool.home.abbr} ${pool.rowDigits[r]}` : `Square ${c.idx}`;
+                return (
+                  <span key={c.idx} className="pill gray" style={{ textTransform: 'none', letterSpacing: 0, padding: '6px 10px' }}>
+                    {nums}
+                    {open && (
+                      <button className="btn ghost sm" style={{ minHeight: 0, padding: '0 4px' }} onClick={() => release(c)} title="Release">✕</button>
+                    )}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {(pool.paymentInfo || pool.notes) && (
+          <div className="grid2">
+            {pool.paymentInfo && (
+              <div className="card">
+                <h3 style={{ marginBottom: 8 }}>How to pay</h3>
+                <div className="small" style={{ whiteSpace: 'pre-wrap' }}>{pool.paymentInfo}</div>
+                <div className="tiny dim" style={{ marginTop: 8 }}>Payments are handled directly with the commissioner, not in this app.</div>
+              </div>
+            )}
+            {pool.notes && (
+              <div className="card">
+                <h3 style={{ marginBottom: 8 }}>Rules & notes</h3>
+                <div className="small" style={{ whiteSpace: 'pre-wrap' }}>{pool.notes}</div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {pool.drawSeed && (
+          <details className="card small muted">
+            <summary style={{ cursor: 'pointer' }}>Draw verification</summary>
+            <p>Numbers were drawn {fmtTime(pool.drawnAt)} from this random seed. Anyone can recompute the order from it.</p>
+            <code>{pool.drawSeed}</code>
+          </details>
+        )}
+      </div>
+
+      {open && selected.size > 0 && (
+        <div className="actionbar">
+          <div className="inner">
+            <div>
+              <div style={{ fontWeight: 800 }} className="num">
+                {selected.size} square{selected.size > 1 ? 's' : ''} · {money(selected.size * pool.priceCents)}
+              </div>
+              <button className="btn ghost sm" style={{ padding: 0, minHeight: 0 }} onClick={() => setSelected(new Set())}>Clear</button>
+            </div>
+            <button className="btn primary" onClick={() => setSheet(true)}>Claim squares</button>
+          </div>
+        </div>
+      )}
+
+      {sheet && (
+        <ClaimSheet
+          pool={pool}
+          count={selected.size}
+          onClose={() => setSheet(false)}
+          onSubmit={async (name, contact) => {
+            const res = await api(`/api/pools/${slug}/claim`, { method: 'POST', body: { name, contact, indices: [...selected] } });
+            saveProfile({ name, contact });
+            const next = [...claims.filter((c) => !res.claims.some((x) => x.idx === c.idx)), ...res.claims.map((c) => ({ ...c, name }))];
+            setClaims(next);
+            saveClaims(slug, next);
+            setSelected(new Set());
+            setSheet(false);
+            setDone({ count: res.claims.length, total: res.claims.length * pool.priceCents });
+            reload();
+          }}
+          onConflict={() => {
+            setSelected((prev) => new Set([...prev].filter((i) => !taken.has(i))));
+            reload();
+          }}
+        />
+      )}
+
+      {done && (
+        <Modal onClose={() => setDone(null)}>
+          <h2>You're in! 🎉</h2>
+          <p className="muted" style={{ margin: 0 }}>
+            {done.count} square{done.count > 1 ? 's' : ''} claimed{done.total ? `. You owe ${money(done.total)}.` : '.'}
+          </p>
+          {pool.paymentInfo && (
+            <div className="card tight">
+              <div className="tiny muted" style={{ fontWeight: 800, letterSpacing: '0.08em', marginBottom: 6 }}>HOW TO PAY</div>
+              <div className="small" style={{ whiteSpace: 'pre-wrap' }}>{pool.paymentInfo}</div>
+            </div>
+          )}
+          <p className="small dim" style={{ margin: 0 }}>Numbers get drawn once the board locks. This page updates live.</p>
+          <button className="btn primary block" onClick={() => setDone(null)}>Got it</button>
+        </Modal>
+      )}
+      <Toast text={toast} onDone={clearToast} />
+    </>
+  );
+}
+
+function ClaimSheet({ pool, count, onClose, onSubmit, onConflict }) {
+  const profile = getProfile();
+  const [name, setName] = useState(profile.name || '');
+  const [contact, setContact] = useState(profile.contact || '');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setErr('');
+    try {
+      await onSubmit(name.trim(), contact.trim());
+    } catch (ex) {
+      setErr(ex.message);
+      if (ex.status === 409) onConflict();
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal onClose={onClose}>
+      <form className="stack" onSubmit={submit}>
+        <div>
+          <h2>Claim {count} square{count > 1 ? 's' : ''}</h2>
+          <div className="small muted" style={{ marginTop: 4 }}>
+            {pool.priceCents ? `${money(count * pool.priceCents)} total, paid to the commissioner offline.` : 'Free pool.'}
+          </div>
+        </div>
+        <label className="field">
+          Your name (shown on the board)
+          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} autoFocus required placeholder="e.g. Mike R." />
+        </label>
+        <label className="field">
+          Phone or email (optional, only the commissioner sees it)
+          <input value={contact} onChange={(e) => setContact(e.target.value)} maxLength={80} placeholder="So they can reach you if you win" />
+        </label>
+        {err && <div className="error">{err}</div>}
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>
+          <button className="btn primary" disabled={busy || !name.trim()}>{busy ? 'Claiming…' : 'Claim'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
