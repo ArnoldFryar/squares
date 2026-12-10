@@ -48,7 +48,7 @@ export default function Owner() {
               <div className="card-title"><h2>Commissioners</h2></div>
               <div className="table-scroll">
                 <table>
-                  <thead><tr><th>Email</th><th>Joined</th><th>Last login</th><th>Boards</th><th>Paid</th><th /></tr></thead>
+                  <thead><tr><th>Email</th><th>Joined</th><th>Source</th><th>Last login</th><th>Boards</th><th>Paid</th><th /></tr></thead>
                   <tbody>
                     {data.users.map((u) => (
                       <tr key={u.id}>
@@ -57,6 +57,12 @@ export default function Owner() {
                           <div className="tiny muted">{u.name}{u.is_owner ? ' · owner' : ''}</div>
                         </td>
                         <td className="small muted">{fmtTime(u.created_at)}</td>
+                        <td className="small">
+                          {u.signup_source?.source || 'Unknown'}
+                          {u.signup_source?.medium && <div className="tiny muted">{u.signup_source.medium}</div>}
+                          {u.signup_source?.campaign && <div className="tiny muted">{u.signup_source.campaign}</div>}
+                          {u.signup_source?.content && <div className="tiny muted">{u.signup_source.content}</div>}
+                        </td>
                         <td className="small muted">{u.last_login_at ? fmtTime(u.last_login_at) : '—'}</td>
                         <td className="num">{u.boards}</td>
                         <td className="num">{money(u.paid_cents)}</td>

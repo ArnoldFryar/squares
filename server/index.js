@@ -9,6 +9,7 @@ import { loadUser, requireUser, requireOwner, setSession, clearSession, hashPass
 import { billing, freeBoardsLeft, activationForNewPool, createCheckout, confirmSession, settleSession, parseWebhook } from './billing.js';
 import { LEAGUES, listGames, fetchEvent, hasScoresKey } from './scores.js';
 import { PERIODS, newDraw, computeResults, slugify, playerKey, hashToken } from './logic.js';
+import { captureSignupSource, clearSignupSource, readSignupSource } from './signup-source.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -240,10 +241,11 @@ app.post('/api/auth/signup', async (req, res) => {
   const existing = await query('SELECT id FROM users WHERE email = $1', [email]);
   if (existing.rows.length) return bad(res, 'An account with that email already exists. Try logging in.', 409);
   const { rows } = await query(
-    'INSERT INTO users (email, name, password_hash, is_owner) VALUES ($1,$2,$3,$4) RETURNING id, email, name, pw_version, is_owner',
-    [email, name, hashPassword(password), isOwnerEmail(email)],
+    'INSERT INTO users (email, name, password_hash, is_owner, signup_source) VALUES ($1,$2,$3,$4,$5) RETURNING id, email, name, pw_version, is_owner',
+    [email, name, hashPassword(password), isOwnerEmail(email), readSignupSource(req)],
   );
   await afterLogin(req, res, rows[0]);
+  clearSignupSource(req, res);
   res.json({ ok: true });
 });
 
@@ -283,7 +285,7 @@ app.patch('/api/auth/profile', requireUser, async (req, res) => {
 // ---------- Owner ----------
 app.get('/api/owner/overview', requireUser, requireOwner, async (_req, res) => {
   const users = await query(`
-    SELECT u.id, u.email, u.name, u.is_owner, u.created_at, u.last_login_at,
+    SELECT u.id, u.email, u.name, u.is_owner, u.created_at, u.last_login_at, u.signup_source,
       (SELECT COUNT(*)::int FROM pools p WHERE p.owner_id = u.id) AS boards,
       (SELECT COALESCE(SUM(amount_cents),0)::int FROM payments pm WHERE pm.user_id = u.id AND pm.status = 'paid') AS paid_cents
     FROM users u ORDER BY u.created_at DESC`);
@@ -672,8 +674,12 @@ async function pollLive() {
 // ---------- Static frontend ----------
 const dist = path.resolve('dist');
 if (fs.existsSync(dist)) {
-  app.use(express.static(dist, { index: false, maxAge: '1h' }));
   const shell = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
+  app.get(['/', '/index.html', '/football-squares-printable.html', '/signup'], captureSignupSource);
+  app.get(['/', '/index.html'], (_req, res) => {
+    res.links({ canonical: 'https://www.gotsquares.com/' }).type('html').send(shell);
+  });
+  app.use(express.static(dist, { index: false, maxAge: '1h' }));
   const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const setAttr = (html, re, value) => html.replace(re, (_m, prefix) => prefix + esc(value));
   const withMeta = (title, desc, url) => {
@@ -687,6 +693,7 @@ if (fs.existsSync(dist)) {
   };
   // Shared board links get a preview with the pool's own name and price.
   app.get(['/p/:slug', '/p/:slug/tv'], async (req, res) => {
+    res.set('X-Robots-Tag', 'noindex');
     try {
       const pool = await getPool(req.params.slug);
       if (pool) {
@@ -701,7 +708,7 @@ if (fs.existsSync(dist)) {
     }
     res.type('html').send(shell);
   });
-  app.get('/{*splat}', (_req, res) => res.type('html').send(shell));
+  app.get('/{*splat}', (_req, res) => res.set('X-Robots-Tag', 'noindex').type('html').send(shell));
 }
 
 app.use((err, _req, res, _next) => {

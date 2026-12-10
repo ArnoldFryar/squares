@@ -99,6 +99,7 @@ function Privacy() {
       <Section title="What we collect">
         <ul>
           <li><b>Commissioners:</b> email address, optional name, and a securely hashed password (we never see or store your actual password).</li>
+          <li><b>Signup source:</b> when available, the search engine or campaign labels that led you to GotSquares.</li>
           <li><b>Players:</b> the name they type when claiming a square, and an optional phone number or email that only the board's commissioner can see.</li>
           <li><b>Boards:</b> pool settings, squares, scores, payment status marks and an activity log.</li>
           <li><b>Payments:</b> handled by Stripe. We receive a record that a payment happened (amount, date, email) but never your card number.</li>
@@ -107,8 +108,9 @@ function Privacy() {
       </Section>
       <Section title="Cookies and local storage">
         <p>
-          We use one cookie to keep commissioners logged in. Your browser's local storage remembers the squares you claimed and the name you used,
-          so you can manage them later. We don't use advertising or tracking cookies.
+          We use a cookie to keep commissioners logged in. A separate first-party session cookie can keep a recognized search source or campaign
+          label until you sign up. We don't save the referring page URL with your account. Your browser's local storage remembers the squares
+          you claimed and the name you used so you can manage them later. We don't use third-party advertising cookies.
         </p>
       </Section>
       <Section title="How we use it">
@@ -116,6 +118,7 @@ function Privacy() {
           <li>To run boards, show results and let commissioners manage their pools.</li>
           <li>To process board fees and keep records required for accounting.</li>
           <li>To keep the Service secure and fix problems.</li>
+          <li>To see how new commissioners find GotSquares.</li>
           <li>To answer you when you contact us.</li>
         </ul>
         <p>We don't sell your information, and we don't share it for advertising.</p>

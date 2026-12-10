@@ -119,6 +119,7 @@ async function migrate() {
     `ALTER TABLE pools ADD COLUMN IF NOT EXISTS activation TEXT NOT NULL DEFAULT 'legacy'`,
     `CREATE INDEX IF NOT EXISTS pools_owner_idx ON pools(owner_id)`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS free_used INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE users ADD COLUMN IF NOT EXISTS signup_source JSONB`,
     `CREATE TABLE IF NOT EXISTS payments (
       id SERIAL PRIMARY KEY,
       user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
