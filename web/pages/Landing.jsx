@@ -16,6 +16,7 @@ export default function Landing({ config }) {
   const b = config?.billing || {};
   return (
     <>
+      <div className="turf-bg" aria-hidden="true" />
       <TopBar
         right={
           <>
