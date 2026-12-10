@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Board, DrawVerification, Footer, Legend, Matchup, Results, StatusPill } from '../components.jsx';
+import { Board, DrawTimestamp, DrawVerification, Footer, Legend, Matchup, Results, StatusPill } from '../components.jsx';
 import { money } from '../lib.js';
 import { PERIOD_LABELS, STANDARD_PAYOUTS } from '../../shared/scoring.js';
 import { TopBar } from './Home.jsx';
@@ -126,6 +126,7 @@ export default function DemoBoard({ config }) {
                 onCell={(idx, square) => { if (!square) pick(idx === selected ? null : idx); }}
                 keyboard
               />
+              <DrawTimestamp drawnAt={pool.drawnAt} />
               <Legend player />
             </div>
           </>

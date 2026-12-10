@@ -213,10 +213,24 @@ export function Board({ data, mode = 'view', selected, mine, onCell, showPaid, k
   );
 }
 
-export function DrawVerification({ pool }) {
+const drawTimeFormat = new Intl.DateTimeFormat('en-US', {
+  year: 'numeric', month: 'short', day: 'numeric',
+  hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
+});
+
+export function DrawTimestamp({ drawnAt }) {
+  if (!drawnAt) return null;
+  return (
+    <p className="board-draw-time small muted">
+      Numbers drawn <time dateTime={drawnAt}>{drawTimeFormat.format(new Date(drawnAt))}</time>
+    </p>
+  );
+}
+
+export function DrawVerification({ pool, inline = false }) {
   if (!pool.drawSeed) return null;
   return (
-    <details className="card small muted draw-verification">
+    <details className={`${inline ? 'board-draw-verification no-print' : 'card'} small muted draw-verification`}>
       <summary>Draw verification</summary>
       <p>Numbers were drawn {fmtTime(pool.drawnAt)}. This seed can be used to reproduce the row and column order.</p>
       <code>{pool.drawSeed}</code>

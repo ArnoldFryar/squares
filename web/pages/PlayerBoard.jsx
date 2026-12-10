@@ -1,7 +1,7 @@
 import { useMemo, useState, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api, usePool, money, fmtTime, getClaims, saveClaims, getProfile, saveProfile, shareLink } from '../lib.js';
-import { Board, Matchup, Results, StatusPill, Modal, Toast, Spinner, Legend, Footer, DrawVerification } from '../components.jsx';
+import { Board, Matchup, Results, StatusPill, Modal, Toast, Spinner, Legend, Footer, DrawTimestamp, DrawVerification } from '../components.jsx';
 
 export default function PlayerBoard() {
   const { slug } = useParams();
@@ -130,6 +130,8 @@ export default function PlayerBoard() {
             </span>
           </div>
           <Board data={data} mode="player" selected={selected} mine={mine} onCell={onCell} />
+          <DrawTimestamp drawnAt={pool.drawnAt} />
+          <DrawVerification pool={pool} inline />
           <Legend player />
         </div>
 
@@ -182,8 +184,6 @@ export default function PlayerBoard() {
             )}
           </div>
         )}
-
-        <DrawVerification pool={pool} />
       </div>
 
       <Footer />

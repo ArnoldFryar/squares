@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, usePool, money, fmtTime, shareUrl, PERIOD_SHORT } from '../lib.js';
-import { Board, Matchup, Results, StatusPill, Modal, Toast, Spinner, Legend } from '../components.jsx';
+import { Board, Matchup, Results, StatusPill, Modal, Toast, Spinner, Legend, DrawTimestamp } from '../components.jsx';
 import { TopBar } from './Home.jsx';
 
 import { PERIOD_LABELS, SCORING_FORMATS, periodsFor } from '../../shared/scoring.js';
@@ -198,6 +198,7 @@ export default function ManagePool({ config, refresh }) {
                 <span className="small muted">Tap any square to assign, edit or mark paid</span>
               </div>
               <Board data={data} mode="admin" showPaid onCell={(idx, sq) => setCell({ idx, sq })} />
+              <DrawTimestamp drawnAt={pool.drawnAt} />
               <div className="no-print"><Legend admin /></div>
               <div className="print-only" style={{ marginTop: 12 }}>
                 {summary.results.filter((r) => !r.merged).map((r) => `${r.label}: ${r.pct}%`).join('   ·   ')}

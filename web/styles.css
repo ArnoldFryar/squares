@@ -96,6 +96,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--green); box-shad
 
 /* The board */
 .board-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 0 -4px; padding: 4px; }
+.board-draw-time { margin: 6px 0 0; }
+.board-draw-verification { margin-top: 4px; }
 .board { --cell: minmax(0, 1fr); display: grid; grid-template-columns: 22px 30px repeat(10, var(--cell)); grid-template-rows: 22px 30px repeat(10, auto); gap: 3px; min-width: 340px; user-select: none; }
 .axis-top { grid-column: 3 / span 10; grid-row: 1; display: flex; align-items: center; justify-content: center; border-radius: 6px; font-size: 11px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: #fff; }
 .axis-side { grid-column: 1; grid-row: 3 / span 10; display: flex; align-items: center; justify-content: center; border-radius: 6px; writing-mode: vertical-rl; transform: rotate(180deg); font-size: 11px; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; color: #fff; }
@@ -221,6 +223,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-
   .card { background: #fff !important; border: none; padding: 0; }
   .wrap { padding: 0; max-width: none; }
   .board { gap: 0; min-width: 0; }
+  .board-draw-time { color: #000; break-before: avoid; }
   .cell, .digit { background: #fff !important; color: #000 !important; border: 1px solid #000 !important; border-radius: 0; box-shadow: none !important; }
   .cell .nm { font-size: 9px; color: #000; }
   .cell .unpaid, .cell .paid, .cell .plus { display: none; }
