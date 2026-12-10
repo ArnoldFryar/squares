@@ -1,5 +1,25 @@
 import { useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { money, PERIOD_SHORT, STATUS_META } from './lib.js';
+
+export const CONTACT_EMAIL = 'myopscopilot@outlook.com';
+export const COMPANY = 'OpsCopilot Technologies';
+
+export function Footer() {
+  return (
+    <footer className="site-footer no-print">
+      <div className="row" style={{ justifyContent: 'center', gap: 18 }}>
+        <Link to="/terms">Terms</Link>
+        <Link to="/privacy">Privacy</Link>
+        <Link to="/refunds">Refunds</Link>
+        <a href={`mailto:${CONTACT_EMAIL}?subject=GotSquares%20help`}>Contact</a>
+      </div>
+      <div className="tiny dim" style={{ marginTop: 8 }}>
+        © {new Date().getFullYear()} {COMPANY} · GotSquares never handles pool money.
+      </div>
+    </footer>
+  );
+}
 
 export const teamColor = (t, fallback) => (t?.color && /^#[0-9a-f]{6}$/i.test(t.color) ? t.color : fallback);
 

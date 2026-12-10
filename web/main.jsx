@@ -13,6 +13,7 @@ import NewPool from './pages/NewPool.jsx';
 import ManagePool from './pages/ManagePool.jsx';
 import PlayerBoard from './pages/PlayerBoard.jsx';
 import TvBoard from './pages/TvBoard.jsx';
+import Legal from './pages/Legal.jsx';
 
 function App() {
   const [config, setConfig] = useState(null);
@@ -38,6 +39,9 @@ function App() {
       <Route path="/owner" element={authed(user?.isOwner ? <Owner /> : <Navigate to="/" replace />)} />
       <Route path="/admin/new" element={authed(<NewPool config={config} refresh={refresh} />)} />
       <Route path="/admin/p/:slug" element={authed(<ManagePool config={config} refresh={refresh} />)} />
+      <Route path="/terms" element={<Legal config={config} />} />
+      <Route path="/privacy" element={<Legal config={config} />} />
+      <Route path="/refunds" element={<Legal config={config} />} />
       <Route path="/p/:slug" element={<PlayerBoard />} />
       <Route path="/p/:slug/tv" element={<TvBoard />} />
       <Route path="*" element={<Navigate to="/" replace />} />

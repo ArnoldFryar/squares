@@ -136,7 +136,8 @@ export default function ManagePool({ config, refresh }) {
               <h2>Activate this board</h2>
               <div className="small muted" style={{ marginTop: 4 }}>
                 Set everything up first. Players can open the link, but they can't claim squares until the board is active.
-                {config?.billing?.testMode ? ' (Stripe test mode: use card 4242 4242 4242 4242.)' : ''}
+                {config?.billing?.testMode ? ' (Stripe test mode: use card 4242 4242 4242 4242.)' : ''}{' '}
+                Unused boards can be refunded within 14 days (<Link to="/refunds">refund policy</Link>).
               </div>
             </div>
             <button

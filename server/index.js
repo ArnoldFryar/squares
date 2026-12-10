@@ -673,7 +673,35 @@ async function pollLive() {
 const dist = path.resolve('dist');
 if (fs.existsSync(dist)) {
   app.use(express.static(dist, { index: false, maxAge: '1h' }));
-  app.get('/{*splat}', (_req, res) => res.sendFile(path.join(dist, 'index.html')));
+  const shell = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
+  const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const setAttr = (html, re, value) => html.replace(re, (_m, prefix) => prefix + esc(value));
+  const withMeta = (title, desc, url) => {
+    let html = shell.replace(/<title>[^<]*<\/title>/, () => `<title>${esc(title)}</title>`);
+    html = setAttr(html, /(property="og:title" content=")[^"]*/, title);
+    html = setAttr(html, /(name="twitter:title" content=")[^"]*/, title);
+    html = setAttr(html, /(name="description" content=")[^"]*/, desc);
+    html = setAttr(html, /(property="og:description" content=")[^"]*/, desc);
+    html = setAttr(html, /(name="twitter:description" content=")[^"]*/, desc);
+    return setAttr(html, /(property="og:url" content=")[^"]*/, url);
+  };
+  // Shared board links get a preview with the pool's own name and price.
+  app.get(['/p/:slug', '/p/:slug/tv'], async (req, res) => {
+    try {
+      const pool = await getPool(req.params.slug);
+      if (pool) {
+        const { rows } = await query('SELECT COUNT(*)::int AS n FROM squares WHERE pool_id = $1', [pool.id]);
+        const left = 100 - rows[0].n;
+        const price = pool.price_cents ? `$${(pool.price_cents / 100).toFixed(pool.price_cents % 100 ? 2 : 0)} a square` : 'Free to play';
+        const desc = `${pool.away_team} at ${pool.home_team}. ${price}. ${left} squares left. Tap to grab yours, no app needed.`;
+        return res.type('html').send(withMeta(`Grab a square: ${pool.name}`, desc, `https://www.gotsquares.com/p/${pool.slug}`));
+      }
+    } catch (err) {
+      console.warn('[meta]', err.message);
+    }
+    res.type('html').send(shell);
+  });
+  app.get('/{*splat}', (_req, res) => res.type('html').send(shell));
 }
 
 app.use((err, _req, res, _next) => {

@@ -255,3 +255,16 @@ html, body { overflow-x: hidden; }
   .digit { font-size: 13px; border-radius: 5px; }
   .cell { border-radius: 5px; }
 }
+
+/* Footer & legal */
+.site-footer { text-align: center; padding: 28px 16px calc(110px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); margin-top: 8px; font-size: 14px; }
+.site-footer a { color: var(--muted); text-decoration: none; }
+.site-footer a:hover { color: var(--text); }
+.wrap:has(+ .site-footer) { padding-bottom: 32px; }
+.legal h1 { font-size: 28px; }
+.legal-section h2 { font-size: 17px; margin: 8px 0 6px; }
+.legal p, .legal li { line-height: 1.6; color: #cfd7e6; font-size: 15px; }
+.legal p { margin: 0 0 8px; }
+.legal .stack { gap: 10px; }
+.legal ul { padding-left: 20px; margin: 6px 0; }
+.legal a { color: var(--green); }

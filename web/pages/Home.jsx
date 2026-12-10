@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, money, fmtTime } from '../lib.js';
-import { StatusPill, Spinner, teamColor } from '../components.jsx';
+import { StatusPill, Spinner, teamColor, Footer } from '../components.jsx';
 
 export function TopBar({ right }) {
   return (
@@ -114,6 +114,7 @@ export default function Home({ config }) {
           </div>
         )}
       </div>
+      <Footer />
     </>
   );
 }

@@ -1,7 +1,7 @@
 import { useMemo, useState, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api, usePool, money, fmtTime, getClaims, saveClaims, getProfile, saveProfile, shareLink } from '../lib.js';
-import { Board, Matchup, Results, StatusPill, Modal, Toast, Spinner, Legend } from '../components.jsx';
+import { Board, Matchup, Results, StatusPill, Modal, Toast, Spinner, Legend, Footer } from '../components.jsx';
 
 export default function PlayerBoard() {
   const { slug } = useParams();
@@ -191,6 +191,8 @@ export default function PlayerBoard() {
           </details>
         )}
       </div>
+
+      <Footer />
 
       {open && selected.size > 0 && (
         <div className="actionbar">

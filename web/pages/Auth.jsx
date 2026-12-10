@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../lib.js';
 import { TopBar } from './Home.jsx';
+import { Footer } from '../components.jsx';
 
 export function AuthForm({ mode, onDone }) {
   const nav = useNavigate();
@@ -58,6 +59,11 @@ export function AuthForm({ mode, onDone }) {
             />
           </label>
           {err && <div className="error">{err}</div>}
+          {signup && (
+            <div className="tiny muted">
+              By creating an account you agree to the <Link to="/terms">Terms</Link> and <Link to="/privacy">Privacy Policy</Link>, and confirm you're 18 or older.
+            </div>
+          )}
           <button className="btn primary block" disabled={busy}>{busy ? 'One sec…' : signup ? 'Create account' : 'Log in'}</button>
           <div className="small muted" style={{ textAlign: 'center' }}>
             {signup ? (
@@ -69,6 +75,7 @@ export function AuthForm({ mode, onDone }) {
           {!signup && <div className="tiny dim" style={{ textAlign: 'center' }}>Forgot your password? Contact the site owner for a reset.</div>}
         </form>
       </div>
+      <Footer />
     </>
   );
 }

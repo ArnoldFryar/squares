@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { money } from '../lib.js';
 import { TopBar } from './Home.jsx';
+import { Footer } from '../components.jsx';
 
 const FEATURES = [
   ['📲', 'No app for players', 'Share one link or a QR code. Players tap their squares and type a name. That\'s it.'],
@@ -63,10 +64,11 @@ export default function Landing({ config }) {
           <Link className="btn primary" to="/signup">Get started</Link>
         </section>
 
-        <p className="tiny dim" style={{ textAlign: 'center' }}>
+        <p className="tiny dim" style={{ textAlign: 'center', margin: 0 }}>
           Squares pools with money involved are regulated differently in each state. Commissioners are responsible for following local rules.
         </p>
       </div>
+      <Footer />
     </>
   );
 }
