@@ -117,6 +117,7 @@ async function migrate() {
     `ALTER TABLE pools ADD COLUMN IF NOT EXISTS owner_id INTEGER REFERENCES users(id) ON DELETE CASCADE`,
     `ALTER TABLE pools ADD COLUMN IF NOT EXISTS activated BOOLEAN NOT NULL DEFAULT true`,
     `ALTER TABLE pools ADD COLUMN IF NOT EXISTS activation TEXT NOT NULL DEFAULT 'legacy'`,
+    `ALTER TABLE pools ADD COLUMN IF NOT EXISTS scoring_format TEXT NOT NULL DEFAULT 'standard'`,
     `CREATE INDEX IF NOT EXISTS pools_owner_idx ON pools(owner_id)`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS free_used INTEGER NOT NULL DEFAULT 0`,
     `ALTER TABLE users ADD COLUMN IF NOT EXISTS signup_source JSONB`,

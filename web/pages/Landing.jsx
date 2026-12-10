@@ -6,8 +6,8 @@ import { Footer } from '../components.jsx';
 const FEATURES = [
   ['📲', 'No app for players', 'Share one link or a QR code. Players tap their squares and type a name. That\'s it.'],
   ['💵', 'Track who paid', 'Mark squares paid as money comes in. See the pot, what\'s collected and who still owes.'],
-  ['🎲', 'Fair, provable draw', 'Numbers come from a random seed everyone can see, so nobody can say it was rigged.'],
-  ['📡', 'Live scoring', 'Pick an NFL or NBA game and winners fill in automatically every quarter.'],
+  ['🎲', 'Verifiable number draw', 'Guests can see when the numbers were drawn and use the published seed to check the order.'],
+  ['📡', 'Live scoring', 'Pick an NFL, NBA or college game and winners fill in from live scores.'],
   ['📺', 'TV mode', 'Put the board on the big screen at the party, with a QR code for late joiners.'],
   ['🧾', 'Full activity log', 'Every claim, payment, draw and score is recorded with a timestamp.'],
 ];
@@ -27,13 +27,13 @@ export default function Landing({ config }) {
       <div className="wrap stack" style={{ gap: 28 }}>
         <section className="hero">
           <span className="pill green">Got squares?</span>
-          <h1 className="hero-title">Run your football squares<br />board online.</h1>
+          <h1 className="hero-title">Run your NFL or NBA squares pool in one place.</h1>
           <p className="hero-sub muted">
-            Create a board, share a link and let everyone grab their squares. Live scores pick the winners. You keep handling the money your way.
+            Share one link, mark squares paid and see what each winner is owed. Guests can verify the number draw, and live scores update the board. You handle entry fees and payouts offline.
           </p>
           <div className="row" style={{ justifyContent: 'center' }}>
-            <Link className="btn primary" to="/signup">Create a free board</Link>
-            <Link className="btn" to="/login">Log in</Link>
+            <Link className="btn primary" to="/signup">Create your first board free</Link>
+            <Link className="btn" to="/demo">Try a demo board</Link>
           </div>
           <p className="small muted"><a href="/football-squares-printable.html">Download a free printable football squares grid</a></p>
         </section>

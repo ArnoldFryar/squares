@@ -1,33 +1,61 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, fmtTime, money } from '../lib.js';
 import { TopBar } from './Home.jsx';
+import { Spinner } from '../components.jsx';
+import { PERIOD_LABELS, SCORING_FORMATS, STANDARD_PAYOUTS, OVERTIME_PAYOUTS, defaultPayouts, periodsFor } from '../../shared/scoring.js';
 
 const PRESETS = {
-  standard: { label: 'Standard 20/20/20/40', payouts: { q1: 20, q2: 20, q3: 20, final: 40 } },
+  standard: { label: 'Standard 20/20/20/40', payouts: STANDARD_PAYOUTS },
   even: { label: 'Even 25 each', payouts: { q1: 25, q2: 25, q3: 25, final: 25 } },
   halfFinal: { label: 'Half & Final 50/50', payouts: { q1: 0, q2: 50, q3: 0, final: 50 } },
   final: { label: 'Final only', payouts: { q1: 0, q2: 0, q3: 0, final: 100 } },
 };
-const PERIOD_NAMES = { q1: 'End of Q1', q2: 'Halftime', q3: 'End of Q3', final: 'Final' };
+export default function NewPool(props) {
+  const [params] = useSearchParams();
+  const slug = params.get('rematch');
+  return slug ? <RematchForm key={slug} slug={slug} {...props} /> : <PoolForm {...props} />;
+}
 
-export default function NewPool({ config, refresh }) {
+function RematchForm({ slug, ...props }) {
+  const [source, setSource] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let current = true;
+    api(`/api/admin/pools/${encodeURIComponent(slug)}`)
+      .then(({ pool }) => { if (current) setSource(pool); })
+      .catch((err) => { if (current) setError(err.message); });
+    return () => { current = false; };
+  }, [slug]);
+  if (error) {
+    return (
+      <div className="wrap stack">
+        <div className="error">Could not copy board settings. {error}</div>
+        <div className="row"><Link className="btn" to="/admin/new">Create a new pool</Link></div>
+      </div>
+    );
+  }
+  return source ? <PoolForm {...props} source={source} /> : <Spinner />;
+}
+
+function PoolForm({ config, refresh, source }) {
   const { leagues, liveScores, billing: bill = {}, user } = config;
   const nav = useNavigate();
-  const [league, setLeague] = useState('nfl');
+  const [league, setLeague] = useState(source?.league || 'nfl');
   const [games, setGames] = useState(null);
   const [gamesErr, setGamesErr] = useState('');
   const [manual, setManual] = useState(!liveScores);
   const [game, setGame] = useState(null);
   const [date, setDate] = useState('');
-  const [q, setQ] = useState('');
+  const [teamSearch, setTeamSearch] = useState('');
+  const [scoringFormat, setScoringFormat] = useState(source?.scoringFormat || 'standard');
   const [form, setForm] = useState({
     name: '',
-    price: '10',
-    maxPerPlayer: '',
-    payouts: PRESETS.standard.payouts,
-    paymentInfo: '',
-    notes: '',
+    price: source ? String(source.priceCents / 100) : '10',
+    maxPerPlayer: source?.maxPerPlayer ? String(source.maxPerPlayer) : '',
+    payouts: source?.payouts || defaultPayouts(source?.league, scoringFormat),
+    paymentInfo: source?.paymentInfo || '',
+    notes: source?.notes || '',
     homeName: '', homeAbbr: '', awayName: '', awayAbbr: '', gameTime: '',
   });
   const [err, setErr] = useState('');
@@ -53,13 +81,29 @@ export default function NewPool({ config, refresh }) {
   };
   const autoName = (g) => (g ? `${g.away.abbr} @ ${g.home.abbr} Squares` : '');
 
-  const leagueInfo = leagues.find((l) => l.id === league);
-  const halves = !manual && leagueInfo?.periods && !leagueInfo.periods.includes('q1');
-  useEffect(() => {
-    if (halves) set('payouts', PRESETS.halfFinal.payouts);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [halves]);
-  const total = Object.values(form.payouts).reduce((a, b) => a + (Number(b) || 0), 0);
+  const halves = league === 'ncaab';
+  const periods = periodsFor(league, scoringFormat);
+  const total = periods.reduce((sum, p) => sum + (Number(form.payouts[p]) || 0), 0);
+  const changeFormat = (format) => {
+    if (format === scoringFormat) return;
+    setScoringFormat(format);
+    set('payouts', defaultPayouts(league, format));
+  };
+  const changeLeague = (nextLeague) => {
+    if (nextLeague === league) return;
+    setLeague(nextLeague);
+    if (form.name === autoName(game)) set('name', '');
+    setGame(null);
+    setTeamSearch('');
+    if (nextLeague === 'ncaab' || halves) {
+      setScoringFormat('standard');
+      set('payouts', defaultPayouts(nextLeague, 'standard'));
+    }
+  };
+  const presets = halves
+    ? { halfFinal: { label: 'Half & Final 50/50', payouts: defaultPayouts(league, 'standard') } }
+    : scoringFormat === 'overtime' ? { overtime: { label: 'Even 20 each', payouts: OVERTIME_PAYOUTS } } : PRESETS;
+  const visibleGames = games?.filter((g) => `${g.away.name} ${g.home.name} ${g.away.abbr} ${g.home.abbr}`.toLowerCase().includes(teamSearch.trim().toLowerCase()));
 
   const submit = async (e) => {
     e.preventDefault();
@@ -73,6 +117,7 @@ export default function NewPool({ config, refresh }) {
         league,
         priceCents: Math.round(parseFloat(form.price || '0') * 100),
         maxPerPlayer: parseInt(form.maxPerPlayer || '0', 10),
+        scoringFormat,
         payouts: form.payouts,
         paymentInfo: form.paymentInfo,
         notes: form.notes,
@@ -96,9 +141,14 @@ export default function NewPool({ config, refresh }) {
 
   return (
     <>
-      <TopBar right={<button className="btn ghost sm" onClick={() => nav('/')}>Cancel</button>} />
+      <TopBar right={<button className="btn ghost sm" onClick={() => nav(source ? `/admin/p/${source.slug}` : '/')}>Cancel</button>} />
       <form className="wrap stack" onSubmit={submit} style={{ maxWidth: 760 }}>
-        <h1>New pool</h1>
+        <h1>{source ? 'Rematch' : 'New pool'}</h1>
+        {source && (
+          <p className="muted" style={{ margin: 0 }}>
+            Settings copied from {source.name}. Pick the next game to start a fresh board with open squares.
+          </p>
+        )}
 
         <div className="card stack">
           <div className="spread">
@@ -108,16 +158,16 @@ export default function NewPool({ config, refresh }) {
               <button type="button" className={manual ? 'on' : ''} onClick={() => setManual(true)}>Enter manually</button>
             </div>
           </div>
+          <div className="seg" aria-label="League">
+            {leagues.map((l) => (
+              <button type="button" key={l.id} className={league === l.id ? 'on' : ''} aria-pressed={league === l.id} onClick={() => changeLeague(l.id)}>
+                {l.label}
+              </button>
+            ))}
+          </div>
           {!manual ? (
             <>
               <div className="row">
-                <div className="seg">
-                  {leagues.map((l) => (
-                    <button type="button" key={l.id} className={league === l.id ? 'on' : ''} onClick={() => { setLeague(l.id); setGame(null); }}>
-                      {l.label}
-                    </button>
-                  ))}
-                </div>
                 <input type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{ width: 'auto' }} title="Leave blank for the next 7 days" />
                 {date && <button type="button" className="btn ghost sm" onClick={() => setDate('')}>Next 7 days</button>}
               </div>
@@ -129,22 +179,19 @@ export default function NewPool({ config, refresh }) {
                 <div className="muted small">No games found for that date.</div>
               ) : (
                 <>
-                {games.length > 12 && (
-                  <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search teams" />
-                )}
-                <div className="games">
-                  {games
-                    .filter((g) => !q || `${g.away.name} ${g.home.name} ${g.away.abbr} ${g.home.abbr}`.toLowerCase().includes(q.toLowerCase()))
-                    .map((g) => (
-                    <button type="button" key={g.id} className={`game ${game?.id === g.id ? 'sel' : ''}`} onClick={() => pickGame(g)}>
-                      <div>
-                        <div style={{ fontWeight: 700 }}>{g.away.name} @ {g.home.name}</div>
-                        <div className="small muted">{fmtTime(g.date)}{g.state !== 'pre' ? ` · ${g.detail}` : ''}</div>
-                      </div>
-                      <span className="pill gray">{game?.id === g.id ? 'Selected' : 'Pick'}</span>
-                    </button>
-                  ))}
-                </div>
+                  {games.length > 12 && <input value={teamSearch} onChange={(e) => setTeamSearch(e.target.value)} placeholder="Search teams" aria-label="Search teams" />}
+                  {teamSearch && !visibleGames.length && <div className="small muted">No games match that team.</div>}
+                  <div className="games">
+                    {visibleGames.map((g) => (
+                      <button type="button" key={g.id} className={`game ${game?.id === g.id ? 'sel' : ''}`} onClick={() => pickGame(g)}>
+                        <div>
+                          <div style={{ fontWeight: 700 }}>{g.away.name} @ {g.home.name}</div>
+                          <div className="small muted">{fmtTime(g.date)}{g.state !== 'pre' ? ` · ${g.detail}` : ''}</div>
+                        </div>
+                        <span className="pill gray">{game?.id === g.id ? 'Selected' : 'Pick'}</span>
+                      </button>
+                    ))}
+                  </div>
                 </>
               )}
             </>
@@ -174,19 +221,31 @@ export default function NewPool({ config, refresh }) {
               <span className="small muted" style={{ fontWeight: 600 }}>Payouts (% of pot)</span>
               <span className={`small num ${total > 100 ? '' : 'muted'}`} style={total > 100 ? { color: 'var(--red)' } : undefined}>Total {total}%</span>
             </div>
-            {halves && <div className="small muted">College basketball plays two halves, so it pays out at halftime and the final.</div>}
-            <div className="seg" style={halves ? { display: 'none' } : undefined}>
-              {Object.entries(PRESETS).map(([k, p]) => (
+            {halves ? (
+              <div className="small muted">College basketball plays two halves, so it pays out at halftime and the final.</div>
+            ) : (
+              <label className="field">
+                Scoring format
+                <select value={scoringFormat} onChange={(e) => changeFormat(e.target.value)}>
+                  {Object.entries(SCORING_FORMATS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
+            )}
+            {scoringFormat === 'overtime' && (
+              <div className="small muted">Score regulation and the final separately when the game goes to overtime. In regulation games, the regulation share goes to the final winner.</div>
+            )}
+            <div className="seg">
+              {Object.entries(presets).map(([k, p]) => (
                 <button type="button" key={k} className={JSON.stringify(p.payouts) === JSON.stringify(form.payouts) ? 'on' : ''} onClick={() => set('payouts', p.payouts)}>
                   {p.label}
                 </button>
               ))}
             </div>
-            <div className="grid2 grid4" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
-              {Object.keys(PERIOD_NAMES).filter((p) => !halves || p === 'q2' || p === 'final').map((p) => (
+            <div className={`grid2 grid4 payout-fields${halves ? ' halves' : scoringFormat === 'overtime' ? ' overtime' : ''}`}>
+              {periods.map((p) => (
                 <label key={p} className="field">
-                  {PERIOD_NAMES[p]}
-                  <input type="number" min="0" max="100" inputMode="numeric" value={form.payouts[p]} onChange={(e) => set('payouts', { ...form.payouts, [p]: Number(e.target.value) })} />
+                  {PERIOD_LABELS[p]}
+                  <input type="number" min="0" max="100" inputMode="numeric" value={form.payouts[p] ?? 0} onChange={(e) => set('payouts', { ...form.payouts, [p]: Number(e.target.value) })} />
                 </label>
               ))}
             </div>

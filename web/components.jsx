@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { money, PERIOD_SHORT, STATUS_META } from './lib.js';
+import { fmtTime, money, PERIOD_SHORT, STATUS_META } from './lib.js';
 
 export const CONTACT_EMAIL = 'myopscopilot@outlook.com';
 export const COMPANY = 'OpsCopilot Technologies';
@@ -101,9 +101,10 @@ export function Matchup({ pool, compact }) {
 }
 
 export function Results({ summary }) {
+  const results = summary.results.filter((r) => !r.merged);
   return (
-    <div className="results" style={summary.results.length < 4 ? { gridTemplateColumns: `repeat(${summary.results.length}, 1fr)` } : undefined}>
-      {summary.results.map((r) => (
+    <div className={`results${results.length === 5 ? ' overtime' : results.length === 2 ? ' halves' : ''}`}>
+      {results.map((r) => (
         <div key={r.period} className={`result ${r.winner ? 'won' : ''}`}>
           <div className="lbl">{r.label}</div>
           <div className="amt num">{r.pct ? money(r.amount) : '—'}</div>
@@ -128,7 +129,7 @@ function shortName(name) {
   return name.length > 14 ? `${name.slice(0, 13)}…` : name;
 }
 
-export function Board({ data, mode = 'view', selected, mine, onCell, showPaid }) {
+export function Board({ data, mode = 'view', selected, mine, onCell, showPaid, keyboard = false }) {
   const { pool, squares, summary } = data;
   const byIdx = new Map(squares.map((s) => [s.idx, s]));
   const winners = new Map();
@@ -172,6 +173,13 @@ export function Board({ data, mode = 'view', selected, mine, onCell, showPaid })
         onClick={interactive ? () => onCell?.(i, sq) : undefined}
         title={sq ? `${sq.name}${w ? ` · won ${w.join(', ')}` : ''}` : `Square ${i}`}
         role={interactive ? 'button' : undefined}
+        tabIndex={interactive && keyboard && !sq ? 0 : undefined}
+        onKeyDown={interactive && keyboard && !sq ? (event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            onCell?.(i, sq);
+          }
+        } : undefined}
         aria-label={sq ? `Square ${i}, ${sq.name}` : `Square ${i}, open`}
       >
         {w && <span className="wtag">{w.join('·')}</span>}
@@ -200,6 +208,17 @@ export function Board({ data, mode = 'view', selected, mine, onCell, showPaid })
         {cells}
       </div>
     </div>
+  );
+}
+
+export function DrawVerification({ pool }) {
+  if (!pool.drawSeed) return null;
+  return (
+    <details className="card small muted draw-verification">
+      <summary>Draw verification</summary>
+      <p>Numbers were drawn {fmtTime(pool.drawnAt)}. This seed can be used to reproduce the row and column order.</p>
+      <code>{pool.drawSeed}</code>
+    </details>
   );
 }
 

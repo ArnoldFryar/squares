@@ -1,7 +1,7 @@
 import { useMemo, useState, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api, usePool, money, fmtTime, getClaims, saveClaims, getProfile, saveProfile, shareLink } from '../lib.js';
-import { Board, Matchup, Results, StatusPill, Modal, Toast, Spinner, Legend, Footer } from '../components.jsx';
+import { Board, Matchup, Results, StatusPill, Modal, Toast, Spinner, Legend, Footer, DrawVerification } from '../components.jsx';
 
 export default function PlayerBoard() {
   const { slug } = useParams();
@@ -183,13 +183,7 @@ export default function PlayerBoard() {
           </div>
         )}
 
-        {pool.drawSeed && (
-          <details className="card small muted">
-            <summary style={{ cursor: 'pointer' }}>Draw verification</summary>
-            <p>Numbers were drawn {fmtTime(pool.drawnAt)} from this random seed. Anyone can recompute the order from it.</p>
-            <code>{pool.drawSeed}</code>
-          </details>
-        )}
+        <DrawVerification pool={pool} />
       </div>
 
       <Footer />

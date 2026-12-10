@@ -1,7 +1,5 @@
 import crypto from 'node:crypto';
-
-export const PERIODS = ['q1', 'q2', 'q3', 'final'];
-export const PERIOD_LABELS = { q1: 'End of Q1', q2: 'Halftime', q3: 'End of Q3', final: 'Final' };
+import { PERIOD_LABELS, periodsFor } from '../shared/scoring.js';
 
 // Deterministic shuffle from a seed so any draw can be re-verified later.
 // For each axis, Fisher-Yates using HMAC-SHA256(seed, `${axis}:${i}`) as randomness.
@@ -34,19 +32,24 @@ export function computeResults(pool, squares, scores) {
   const pot = claimed * pool.price_cents;
   const collected = squares.filter((s) => s.paid).length * pool.price_cents;
   const byIdx = new Map(squares.map((s) => [s.idx, s]));
-  const periods = Array.isArray(pool.periods) ? pool.periods : PERIODS;
-  const results = periods.map((period) => {
-    const sc = scores.find((s) => s.period === period);
-    const pct = Number(pool.payouts?.[period] || 0);
+  const byPeriod = new Map(scores.map((s) => [s.period, s]));
+  const regulation = byPeriod.get('q4');
+  const mergeRegulation = pool.scoring_format === 'overtime' && !!regulation && regulation.home !== regulation.away;
+  const results = periodsFor(pool.league, pool.scoring_format).map((period) => {
+    const sc = byPeriod.get(period);
+    const merged = period === 'q4' && mergeRegulation;
+    const pct = Number(pool.payouts?.[period] || 0)
+      + (period === 'final' && mergeRegulation ? Number(pool.payouts?.q4 || 0) : 0);
     const amount = Math.round((pot * pct) / 100);
     if (!sc) return { period, label: PERIOD_LABELS[period], pct, amount, score: null, winner: null };
-    const idx = winningIndex(pool, sc.home, sc.away);
+    const idx = merged ? null : winningIndex(pool, sc.home, sc.away);
     const sq = idx == null ? null : byIdx.get(idx);
     return {
       period,
       label: PERIOD_LABELS[period],
       pct,
       amount,
+      ...(merged ? { merged: true } : {}),
       score: { home: sc.home, away: sc.away, source: sc.source },
       winner: idx == null ? null : { idx, name: sq ? sq.player_name : null },
     };

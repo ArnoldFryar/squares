@@ -3,14 +3,16 @@
 // so requests are paced per league: BALLDONTLIE_RPM_<LEAGUE> (e.g. BALLDONTLIE_RPM_NCAAF=60),
 // falling back to BALLDONTLIE_RPM, default 5 (the free tier).
 
+import { periodsFor } from '../shared/scoring.js';
+
 const API = 'https://api.balldontlie.io';
 
 // periods: which payout periods the sport has. Basketball in college plays two halves.
 export const LEAGUES = {
-  nfl: { label: 'NFL', base: `${API}/nfl/v1`, periods: ['q1', 'q2', 'q3', 'final'] },
-  ncaaf: { label: 'College Football', base: `${API}/ncaaf/v1`, periods: ['q1', 'q2', 'q3', 'final'] },
-  nba: { label: 'NBA', base: `${API}/v1`, periods: ['q1', 'q2', 'q3', 'final'] },
-  ncaab: { label: 'College Basketball', base: `${API}/ncaab/v1`, periods: ['q2', 'final'] },
+  nfl: { label: 'NFL', base: `${API}/nfl/v1`, periods: periodsFor('nfl') },
+  ncaaf: { label: 'College Football', base: `${API}/ncaaf/v1`, periods: periodsFor('ncaaf') },
+  nba: { label: 'NBA', base: `${API}/v1`, periods: periodsFor('nba') },
+  ncaab: { label: 'College Basketball', base: `${API}/ncaab/v1`, periods: periodsFor('ncaab') },
 };
 
 export const hasScoresKey = () => !!process.env.BALLDONTLIE_API_KEY;
@@ -152,7 +154,10 @@ const ORD = { '1st': 1, '2nd': 2, '3rd': 3, '4th': 4, ot: 5 };
 
 export function parseGame(league, g) {
   const f = fields(league, g);
-  const state = lifecycle(g);
+  const reportedState = lifecycle(g);
+  const state = league === 'nba' && !g.status_state && !g.postponed && reportedState === 'pre' && f.period > 0
+    ? 'in'
+    : reportedState;
   const halves = league === 'ncaab';
   const segs = halves ? 2 : 4;
   const text = f.status.toLowerCase();
@@ -160,6 +165,8 @@ export function parseGame(league, g) {
   const norm = text.replace(/\bq([1-4])\b/g, (_m, d) => ['', '1st', '2nd', '3rd', '4th'][d]);
   const endMatch = norm.match(/end (?:of )?(?:the )?(1st|2nd|3rd|4th)/);
   const curMatch = norm.match(/\b(1st|2nd|3rd|4th|ot)\b/);
+  const overtime = /\b(?:ot\d*|\d+ot|overtime)\b/i.test(f.status)
+    || (league === 'nfl' && (Number(g.home_team_ot) > 0 || Number(g.visitor_team_ot) > 0));
 
   // Has segment p (1-based quarter, or half for college basketball) finished?
   const segmentDone = (p) => {
@@ -185,6 +192,10 @@ export function parseGame(league, g) {
     [1, 2, 3].forEach((p) => {
       if (segmentDone(p) && hasData(p)) scores[`q${p}`] = { home: cum(f.home, p), away: cum(f.away, p) };
     });
+    const quarterTotals = [...f.home, ...f.away];
+    if ((segmentDone(4) || (state === 'in' && overtime)) && quarterTotals.every(Number.isFinite)) {
+      scores.q4 = { home: cum(f.home, 4), away: cum(f.away, 4) };
+    }
   }
   if (state === 'post') scores.final = { home: f.homeScore, away: f.awayScore };
 

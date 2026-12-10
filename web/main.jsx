@@ -6,6 +6,7 @@ import { api } from './lib.js';
 import { Spinner } from './components.jsx';
 import Home from './pages/Home.jsx';
 import Landing from './pages/Landing.jsx';
+import DemoBoard from './pages/DemoBoard.jsx';
 import { AuthForm } from './pages/Auth.jsx';
 import Account from './pages/Account.jsx';
 import Owner from './pages/Owner.jsx';
@@ -33,6 +34,7 @@ function App() {
   return (
     <Routes>
       <Route path="/" element={user ? <Home config={config} /> : <Landing config={config} />} />
+      <Route path="/demo" element={<DemoBoard config={config} />} />
       <Route path="/login" element={guest(<AuthForm mode="login" onDone={refresh} />)} />
       <Route path="/signup" element={guest(<AuthForm mode="signup" onDone={refresh} />)} />
       <Route path="/account" element={authed(<Account config={config} refresh={refresh} />)} />

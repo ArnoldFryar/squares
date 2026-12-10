@@ -31,7 +31,7 @@ export const fmtTime = (iso) =>
     ? new Date(iso).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
     : '';
 
-export const PERIOD_SHORT = { q1: 'Q1', q2: 'HALF', q3: 'Q3', final: 'FINAL' };
+export { PERIOD_SHORT } from '../shared/scoring.js';
 
 export const STATUS_META = {
   open: { label: 'Open', tone: 'green', hint: 'Squares are up for grabs' },

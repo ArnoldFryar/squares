@@ -8,7 +8,8 @@ import { initDb, query, tx } from './db.js';
 import { loadUser, requireUser, requireOwner, setSession, clearSession, hashPassword, verifyPassword, normEmail, validEmail, isOwnerEmail, rateLimit } from './auth.js';
 import { billing, freeBoardsLeft, activationForNewPool, createCheckout, confirmSession, settleSession, parseWebhook } from './billing.js';
 import { LEAGUES, listGames, fetchEvent, hasScoresKey } from './scores.js';
-import { PERIODS, newDraw, computeResults, slugify, playerKey, hashToken } from './logic.js';
+import { newDraw, computeResults, slugify, playerKey, hashToken } from './logic.js';
+import { SCORING_FORMATS, defaultPayouts, periodsFor } from '../shared/scoring.js';
 import { captureSignupSource, clearSignupSource, readSignupSource } from './signup-source.js';
 
 const app = express();
@@ -60,7 +61,7 @@ async function loadPoolBundle(pool, { admin = false } = {}) {
     query('SELECT * FROM scores WHERE pool_id = $1', [pool.id]),
   ]);
   const squares = sq.rows;
-  const summary = computeResults({ ...pool, periods: LEAGUES[pool.league]?.periods }, squares, sc.rows);
+  const summary = computeResults(pool, squares, sc.rows);
   const out = {
     pool: {
       slug: pool.slug,
@@ -73,6 +74,8 @@ async function loadPoolBundle(pool, { admin = false } = {}) {
       priceCents: pool.price_cents,
       maxPerPlayer: pool.max_per_player,
       payouts: pool.payouts,
+      scoringFormat: pool.scoring_format,
+      periods: periodsFor(pool.league, pool.scoring_format),
       status: pool.status,
       rowDigits: pool.row_digits,
       colDigits: pool.col_digits,
@@ -84,7 +87,6 @@ async function loadPoolBundle(pool, { admin = false } = {}) {
       createdAt: pool.created_at,
       activated: pool.activated,
       activation: pool.activation,
-      periods: LEAGUES[pool.league]?.periods || PERIODS,
     },
     squares: squares.map((s) =>
       admin
@@ -147,6 +149,12 @@ app.get('/api/pools/:slug/stream', async (req, res) => {
     clearInterval(ping);
     bus.off('change', onChange);
   });
+});
+
+app.get('/api/demo/qr.svg', async (req, res) => {
+  const url = `${req.protocol}://${req.get('host')}/demo`;
+  const svg = await QRCode.toString(url, { type: 'svg', margin: 1, color: { dark: '#0b1220', light: '#ffffff' } });
+  res.type('image/svg+xml').send(svg);
 });
 
 app.get('/api/pools/:slug/qr.svg', async (req, res) => {
@@ -354,14 +362,9 @@ app.get('/api/admin/pools', async (req, res) => {
   });
 });
 
-const periodsFor = (league) => LEAGUES[league]?.periods || PERIODS;
-
-function readPayouts(body, fallback, league) {
-  const src = body?.payouts || fallback || { q1: 20, q2: 20, q3: 20, final: 40 };
-  const out = {};
-  const allowed = periodsFor(league);
-  for (const p of PERIODS) out[p] = allowed.includes(p) ? Math.max(0, Math.min(100, Number(src[p]) || 0)) : 0;
-  return out;
+function readPayouts(body, league, format, fallback = defaultPayouts(league, format)) {
+  const src = body?.payouts || fallback;
+  return Object.fromEntries(periodsFor(league, format).map((p) => [p, Math.max(0, Math.min(100, Number(src[p]) || 0))]));
 }
 
 app.post('/api/admin/pools', async (req, res) => {
@@ -372,29 +375,36 @@ app.post('/api/admin/pools', async (req, res) => {
   const home = b.home || {};
   const away = b.away || {};
   if (!cleanText(home.name) || !cleanText(away.name)) return bad(res, 'Both teams are required');
-  const payouts = readPayouts(b, null, league);
-  const total = PERIODS.reduce((a, p) => a + payouts[p], 0);
-  if (total > 100) return bad(res, 'Payouts add up to more than 100%');
+  const format = b.scoringFormat ?? 'standard';
+  if (typeof format !== 'string' || !Object.hasOwn(SCORING_FORMATS, format)) return bad(res, 'Choose a scoring format');
+  if (league === 'ncaab' && format === 'overtime') return bad(res, 'College basketball uses halftime and final scoring.');
+  const payouts = readPayouts(b, league, format);
+  if (Object.values(payouts).reduce((total, pct) => total + pct, 0) > 100) return bad(res, 'Payouts add up to more than 100%');
   const slug = slugify(name);
   const color = (c) => (/^#[0-9a-f]{6}$/i.test(String(c || '')) ? c : null);
-  const act = await activationForNewPool(req.user);
-  const { rows } = await query(
-    `INSERT INTO pools (slug, name, league, espn_event_id, game_time, home_team, home_abbr, home_color,
-       away_team, away_abbr, away_color, price_cents, max_per_player, payouts, notes, payment_info,
-       owner_id, activated, activation)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19) RETURNING *`,
-    [
-      slug, name, league, b.espnEventId ? String(b.espnEventId).slice(0, 20) : null,
-      b.gameTime ? new Date(b.gameTime).toISOString() : null,
-      cleanText(home.name), cleanText(home.abbr || home.name, 5).toUpperCase(), color(home.color),
-      cleanText(away.name), cleanText(away.abbr || away.name, 5).toUpperCase(), color(away.color),
-      Math.max(0, Math.round(Number(b.priceCents) || 0)), Math.max(0, Math.min(100, parseInt(b.maxPerPlayer, 10) || 0)),
-      JSON.stringify(payouts), cleanText(b.notes, 1000), cleanText(b.paymentInfo, 500),
-      req.user.id, act.activated, act.activation,
-    ],
-  );
-  await audit({ query }, rows[0].id, 'commissioner', 'create_pool', { name });
-  res.json({ slug, activated: act.activated });
+  const gameDate = b.gameTime ? new Date(b.gameTime) : null;
+  if (gameDate && !Number.isFinite(gameDate.getTime())) return bad(res, 'Enter a valid game time');
+  const activation = await tx(async (q) => {
+    const act = await activationForNewPool(req.user, q.query);
+    const { rows } = await q.query(
+      `INSERT INTO pools (slug, name, league, espn_event_id, game_time, home_team, home_abbr, home_color,
+         away_team, away_abbr, away_color, price_cents, max_per_player, payouts, notes, payment_info,
+         owner_id, activated, activation, scoring_format)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19,$20) RETURNING id`,
+      [
+        slug, name, league, b.espnEventId ? String(b.espnEventId).slice(0, 20) : null,
+        gameDate?.toISOString() ?? null,
+        cleanText(home.name), cleanText(home.abbr || home.name, 5).toUpperCase(), color(home.color),
+        cleanText(away.name), cleanText(away.abbr || away.name, 5).toUpperCase(), color(away.color),
+        Math.max(0, Math.round(Number(b.priceCents) || 0)), Math.max(0, Math.min(100, parseInt(b.maxPerPlayer, 10) || 0)),
+        JSON.stringify(payouts), cleanText(b.notes, 1000), cleanText(b.paymentInfo, 500),
+        req.user.id, act.activated, act.activation, format,
+      ],
+    );
+    await audit(q, rows[0].id, 'commissioner', 'create_pool', { name });
+    return act;
+  });
+  res.json({ slug, activated: activation.activated });
 });
 
 async function adminPool(req, res) {
@@ -444,8 +454,8 @@ app.patch('/api/admin/pools/:slug', async (req, res) => {
   const pool = await adminPool(req, res);
   if (!pool) return;
   const b = req.body || {};
-  const payouts = readPayouts(b, pool.payouts, pool.league);
-  if (PERIODS.reduce((a, p) => a + payouts[p], 0) > 100) return bad(res, 'Payouts add up to more than 100%');
+  const payouts = readPayouts(b, pool.league, pool.scoring_format, pool.payouts);
+  if (Object.values(payouts).reduce((total, pct) => total + pct, 0) > 100) return bad(res, 'Payouts add up to more than 100%');
   await query(
     `UPDATE pools SET name=$2, price_cents=$3, max_per_player=$4, payouts=$5::jsonb, notes=$6, payment_info=$7 WHERE id=$1`,
     [
@@ -469,6 +479,58 @@ app.delete('/api/admin/pools/:slug', async (req, res) => {
   await query('DELETE FROM pools WHERE id = $1', [pool.id]);
   notify(pool.slug);
   res.json({ ok: true });
+});
+
+app.post('/api/admin/pools/:slug/squares/bulk', async (req, res) => {
+  const pool = await adminPool(req, res);
+  if (!pool) return;
+  const entries = req.body?.assignments;
+  if (!Array.isArray(entries) || !entries.length || entries.length > 100) {
+    return bad(res, 'Add between 1 and 100 assignments.');
+  }
+  if (entries.some((entry) =>
+    !Number.isInteger(entry?.idx) || entry.idx < 0 || entry.idx > 99
+    || typeof entry.name !== 'string' || entry.name.trim().length > 40 || !cleanText(entry.name, 40),
+  )) return bad(res, 'Each assignment needs a valid square and a name of up to 40 characters.');
+  const indices = entries.map((entry) => entry.idx);
+  if (new Set(indices).size !== indices.length) return bad(res, 'Each square can appear only once.');
+  const names = entries.map((entry) => cleanText(entry.name, 40));
+  const keys = names.map(playerKey);
+
+  try {
+    await tx(async (q) => {
+      const locked = await q.query('SELECT status, max_per_player FROM pools WHERE id = $1 FOR UPDATE', [pool.id]);
+      const current = locked.rows[0];
+      if (!current) throw Object.assign(new Error('Pool not found'), { status: 404 });
+      if (current.status !== 'open') throw Object.assign(new Error('Bulk add is available while the board is open.'), { status: 409 });
+      if (current.max_per_player > 0) {
+        const existing = await q.query('SELECT player_key, COUNT(*)::int AS count FROM squares WHERE pool_id = $1 GROUP BY player_key', [pool.id]);
+        const totals = new Map(existing.rows.map((row) => [row.player_key, row.count]));
+        keys.forEach((key, i) => {
+          const total = (totals.get(key) || 0) + 1;
+          if (total > current.max_per_player) {
+            throw Object.assign(new Error(`${names[i]} exceeds the limit of ${current.max_per_player} squares per player.`), { status: 400 });
+          }
+          totals.set(key, total);
+        });
+      }
+      const inserted = await q.query(
+        `INSERT INTO squares (pool_id, idx, player_name, player_key)
+         SELECT $1, idx, name, key FROM unnest($2::smallint[], $3::text[], $4::text[]) AS entry(idx, name, key)
+         ON CONFLICT (pool_id, idx) DO NOTHING RETURNING idx`,
+        [pool.id, indices, names, keys],
+      );
+      if (inserted.rows.length !== indices.length) {
+        throw Object.assign(new Error('A square in your preview was just claimed. Review the open squares and preview again.'), { status: 409 });
+      }
+      await audit(q, pool.id, 'commissioner', 'assign_bulk', { squares: indices });
+    });
+  } catch (err) {
+    if (err.status) return bad(res, err.message, err.status);
+    throw err;
+  }
+  notify(pool.slug);
+  res.json({ assigned: indices.length });
 });
 
 app.put('/api/admin/pools/:slug/squares/:idx', async (req, res) => {
@@ -571,7 +633,7 @@ app.put('/api/admin/pools/:slug/scores/:period', async (req, res) => {
   const pool = await adminPool(req, res);
   if (!pool) return;
   const period = req.params.period;
-  if (!periodsFor(pool.league).includes(period)) return bad(res, 'That period does not apply to this game');
+  if (!periodsFor(pool.league, pool.scoring_format).includes(period)) return bad(res, 'Bad period');
   const home = parseInt(req.body?.home, 10);
   const away = parseInt(req.body?.away, 10);
   if (!(home >= 0 && away >= 0 && home < 1000 && away < 1000)) return bad(res, 'Enter both scores');
@@ -588,6 +650,7 @@ app.put('/api/admin/pools/:slug/scores/:period', async (req, res) => {
 app.delete('/api/admin/pools/:slug/scores/:period', async (req, res) => {
   const pool = await adminPool(req, res);
   if (!pool) return;
+  if (!periodsFor(pool.league, pool.scoring_format).includes(req.params.period)) return bad(res, 'Bad period');
   await query('DELETE FROM scores WHERE pool_id=$1 AND period=$2', [pool.id, req.params.period]);
   await audit({ query }, pool.id, 'commissioner', 'score_cleared', { period: req.params.period });
   notify(pool.slug);
@@ -618,15 +681,20 @@ async function syncPool(pool, force = false, event = null) {
   if (pool.drawn_at) {
     const existing = await query('SELECT period, source, home, away FROM scores WHERE pool_id=$1', [pool.id]);
     const byPeriod = new Map(existing.rows.map((r) => [r.period, r]));
-    for (const [period, s] of Object.entries(ev.scores)) {
+    for (const period of periodsFor(pool.league, pool.scoring_format)) {
+      const s = ev.scores[period];
+      if (!s) continue;
       const cur = byPeriod.get(period);
       if (cur && (cur.source === 'manual' || (cur.home === s.home && cur.away === s.away))) continue;
-      await query(
+      const updated = await query(
         `INSERT INTO scores (pool_id, period, home, away, source) VALUES ($1,$2,$3,$4,'live')
-         ON CONFLICT (pool_id, period) DO UPDATE SET home=$3, away=$4, source='live', updated_at=now()`,
+         ON CONFLICT (pool_id, period) DO UPDATE SET home=$3, away=$4, source='live', updated_at=now()
+         WHERE scores.source <> 'manual' RETURNING period`,
         [pool.id, period, s.home, s.away],
       );
-      await audit({ query }, pool.id, 'live scores', 'score_auto', { period, home: s.home, away: s.away });
+      if (updated.rows.length) {
+        await audit({ query }, pool.id, 'live scores', 'score_auto', { period, home: s.home, away: s.away });
+      }
     }
     let next = pool.status;
     if (ev.state === 'in' && pool.status === 'locked') next = 'live';
@@ -646,13 +714,18 @@ async function pollLive() {
   polling = true;
   try {
     const { rows } = await query(
-      `SELECT * FROM pools WHERE espn_event_id IS NOT NULL AND status <> 'final'
+      `SELECT * FROM pools p WHERE espn_event_id IS NOT NULL AND activated
+         AND (status <> 'final' OR (
+           scoring_format = 'overtime' AND drawn_at IS NOT NULL
+           AND COALESCE(game_time, drawn_at) > now() - interval '12 hours'
+           AND NOT EXISTS (SELECT 1 FROM scores s WHERE s.pool_id = p.id AND s.period = 'q4')
+         ))
          AND (game_time IS NULL OR game_time < now() + interval '30 minutes')
          AND (game_time IS NULL OR game_time > now() - interval '12 hours')`,
     );
     // One score lookup per game, shared by every active board on that game.
     const byGame = new Map();
-    for (const pool of rows.filter((p) => p.activated)) {
+    for (const pool of rows) {
       const k = `${pool.league}:${pool.espn_event_id}`;
       byGame.set(k, [...(byGame.get(k) || []), pool]);
     }
@@ -679,7 +752,7 @@ async function pollLive() {
 const dist = path.resolve('dist');
 if (fs.existsSync(dist)) {
   const shell = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
-  app.get(['/', '/index.html', '/football-squares-printable.html', '/signup'], captureSignupSource);
+  app.get(['/', '/index.html', '/football-squares-printable.html', '/signup', '/demo'], captureSignupSource);
   app.get(['/', '/index.html'], (_req, res) => {
     res.links({ canonical: 'https://www.gotsquares.com/' }).type('html').send(shell);
   });
@@ -695,6 +768,13 @@ if (fs.existsSync(dist)) {
     html = setAttr(html, /(name="twitter:description" content=")[^"]*/, desc);
     return setAttr(html, /(property="og:url" content=")[^"]*/, url);
   };
+  app.get('/demo', (_req, res) => {
+    res.set('X-Robots-Tag', 'noindex').type('html').send(withMeta(
+      'Try a demo board | GotSquares',
+      'Try a guest claim, the TV display, and the commissioner tools using sample data.',
+      'https://www.gotsquares.com/demo',
+    ));
+  });
   // Shared board links get a preview with the pool's own name and price.
   app.get(['/p/:slug', '/p/:slug/tv'], async (req, res) => {
     res.set('X-Robots-Tag', 'noindex');

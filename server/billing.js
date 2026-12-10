@@ -20,11 +20,11 @@ export async function freeBoardsLeft(userId) {
 }
 
 // Decide how a new pool starts: activated for free, or waiting on payment.
-export async function activationForNewPool(user) {
+export async function activationForNewPool(user, execute = query) {
   if (user.is_owner) return { activated: true, activation: 'owner' };
   if (!billing.enabled) return { activated: true, activation: 'unbilled' };
   // Claim a free credit atomically so two quick creates can't both use the last one.
-  const { rows } = await query(
+  const { rows } = await execute(
     'UPDATE users SET free_used = free_used + 1 WHERE id = $1 AND free_used < $2 RETURNING free_used',
     [user.id, billing.freeBoards],
   );

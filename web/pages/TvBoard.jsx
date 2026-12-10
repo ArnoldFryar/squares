@@ -6,10 +6,14 @@ export default function TvBoard() {
   const { slug } = useParams();
   const { data } = usePool(`/api/pools/${slug}`, slug);
   if (!data) return <Spinner />;
+  return <TvBoardView data={data} qrSrc={`/api/pools/${slug}/qr.svg`} boardUrl={shareUrl(slug)} />;
+}
+
+export function TvBoardView({ data, qrSrc, boardUrl, demo = false }) {
   const { pool, summary } = data;
   const g = pool.game;
   return (
-    <div className="tv">
+    <div className={`tv${demo ? ' demo-tv' : ''}`}>
       <Board data={data} mode="view" />
       <div className="tv-side">
         <div className="row"><StatusPill status={pool.status} /><span className="muted">{g?.detail}</span></div>
@@ -27,7 +31,7 @@ export default function TvBoard() {
         </div>
         <div className="card stack" style={{ gap: 10 }}>
           <div className="spread"><b>Payouts</b><span className="muted num">Pot {money(summary.pot)}</span></div>
-          {summary.results.map((r) => (
+          {summary.results.filter((r) => !r.merged).map((r) => (
             <div key={r.period} className="spread" style={{ fontSize: 18 }}>
               <span className="muted">{r.label}</span>
               <span>
@@ -36,11 +40,11 @@ export default function TvBoard() {
             </div>
           ))}
         </div>
-        {pool.status === 'open' && (
+        {(pool.status === 'open' || demo) && (
           <div className="card" style={{ display: 'grid', justifyItems: 'center', gap: 8 }}>
-            <b>Scan to grab a square</b>
-            <div className="qr" style={{ maxWidth: 200 }}><img src={`/api/pools/${slug}/qr.svg`} alt="" /></div>
-            <div className="small muted mono">{shareUrl(slug).replace(/^https?:\/\//, '')}</div>
+            <b>{demo ? 'Scan to try the demo' : 'Scan to grab a square'}</b>
+            <div className="qr" style={{ maxWidth: 200 }}><img src={qrSrc} alt="QR code for the board" /></div>
+            <div className="small muted mono">{boardUrl.replace(/^https?:\/\//, '')}</div>
             <div className="muted num">{100 - summary.claimed} squares left · {pool.priceCents ? money(pool.priceCents) : 'free'} each</div>
           </div>
         )}
