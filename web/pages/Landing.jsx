@@ -35,6 +35,7 @@ export default function Landing({ config }) {
             <Link className="btn primary" to="/signup">Create a free board</Link>
             <Link className="btn" to="/login">Log in</Link>
           </div>
+          <p className="small muted"><a href="/football-squares-printable.html">Download a free printable football squares grid</a></p>
         </section>
 
         <section className="features">
