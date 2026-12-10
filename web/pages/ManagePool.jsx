@@ -400,7 +400,7 @@ function ScoresTab({ data, base, run }) {
         <div className="table-scroll">
           <table>
             <thead><tr><th>Period</th><th>{pool.away.abbr}</th><th>{pool.home.abbr}</th><th>Winner</th><th /></tr></thead>
-            <tbody>{PERIODS.map((p) => <ScoreRow key={`${p}-${key}`} period={p} data={data} base={base} run={run} />)}</tbody>
+            <tbody>{(pool.periods || PERIODS).map((p) => <ScoreRow key={`${p}-${key}`} period={p} data={data} base={base} run={run} />)}</tbody>
           </table>
         </div>
       </div>
@@ -448,7 +448,7 @@ function SettingsTab({ data, base, run, setConfirm, onDeleted }) {
         </div>
         <div className="spread"><span className="small muted" style={{ fontWeight: 600 }}>Payouts (% of pot)</span><span className="small num muted">Total {total}%</span></div>
         <div className="grid2 grid4" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
-          {PERIODS.map((p) => (
+          {(pool.periods || PERIODS).map((p) => (
             <label key={p} className="field">{PERIOD_NAMES[p]}<input type="number" min="0" max="100" value={f.payouts[p]} onChange={(e) => set('payouts', { ...f.payouts, [p]: Number(e.target.value) })} /></label>
           ))}
         </div>

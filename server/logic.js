@@ -34,7 +34,8 @@ export function computeResults(pool, squares, scores) {
   const pot = claimed * pool.price_cents;
   const collected = squares.filter((s) => s.paid).length * pool.price_cents;
   const byIdx = new Map(squares.map((s) => [s.idx, s]));
-  const results = PERIODS.map((period) => {
+  const periods = Array.isArray(pool.periods) ? pool.periods : PERIODS;
+  const results = periods.map((period) => {
     const sc = scores.find((s) => s.period === period);
     const pct = Number(pool.payouts?.[period] || 0);
     const amount = Math.round((pot * pct) / 100);

@@ -11,7 +11,7 @@ The app never handles money. Payments happen offline; the commissioner marks squ
 - **Commissioner accounts**: anyone can sign up with email and password and run their own pools. Players never need an account.
 - **Per-board billing** with Stripe Checkout: a free board allowance, then a flat price per board. Optional; without Stripe keys every board is free.
 - **Owner panel** for the site owner: commissioners, boards, revenue, payments and password resets.
-- **Game picker** for NFL and NBA with live scoring from the [balldontlie](https://www.balldontlie.io) API (free tier works), or enter teams and scores manually.
+- **Game picker** for NFL, NBA, college football and college basketball with live scoring from the [balldontlie](https://www.balldontlie.io) API, or enter teams and scores manually. NFL and NBA games work on balldontlie's free tier; college games need its paid tier for each sport. College basketball pays out at halftime and the final.
 - **No-account player flow**: open the link or scan the QR code, tap squares, type a name. Players can release their own unpaid squares while the board is open.
 - **Payment tracking**: paid/unpaid per square or per player, with pot, collected and outstanding totals.
 - **Verifiable draw**: numbers come from a deterministic shuffle of a random seed that is shown to everyone after the draw.
@@ -59,6 +59,7 @@ For frontend development, run `npm start` in one terminal and `npm run dev` in a
 | `PORT` | HTTP port (default 3000). |
 | `BALLDONTLIE_API_KEY` | Enables the game picker and live scoring. Get a free key at balldontlie.io. |
 | `BALLDONTLIE_RPM` | Requests per minute your balldontlie plan allows (default 5, the free tier). |
+| `BALLDONTLIE_RPM_<LEAGUE>` | Per-league override, for example `BALLDONTLIE_RPM_NCAAF=60` once that sport is on a paid plan. Leagues: NFL, NBA, NCAAF, NCAAB. |
 | `POLL_MS` | Live score polling interval in ms (default 30000). |
 
 ## How winners are decided

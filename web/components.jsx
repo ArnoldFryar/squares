@@ -102,7 +102,7 @@ export function Matchup({ pool, compact }) {
 
 export function Results({ summary }) {
   return (
-    <div className="results">
+    <div className="results" style={summary.results.length < 4 ? { gridTemplateColumns: `repeat(${summary.results.length}, 1fr)` } : undefined}>
       {summary.results.map((r) => (
         <div key={r.period} className={`result ${r.winner ? 'won' : ''}`}>
           <div className="lbl">{r.label}</div>

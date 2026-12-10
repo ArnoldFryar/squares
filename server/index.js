@@ -60,7 +60,7 @@ async function loadPoolBundle(pool, { admin = false } = {}) {
     query('SELECT * FROM scores WHERE pool_id = $1', [pool.id]),
   ]);
   const squares = sq.rows;
-  const summary = computeResults(pool, squares, sc.rows);
+  const summary = computeResults({ ...pool, periods: LEAGUES[pool.league]?.periods }, squares, sc.rows);
   const out = {
     pool: {
       slug: pool.slug,
@@ -84,6 +84,7 @@ async function loadPoolBundle(pool, { admin = false } = {}) {
       createdAt: pool.created_at,
       activated: pool.activated,
       activation: pool.activation,
+      periods: LEAGUES[pool.league]?.periods || PERIODS,
     },
     squares: squares.map((s) =>
       admin
@@ -114,7 +115,7 @@ app.get('/api/health', (_req, res) => res.json({ ok: true }));
 app.get('/api/config', async (req, res) => {
   const u = req.user;
   res.json({
-    leagues: Object.entries(LEAGUES).map(([id, l]) => ({ id, label: l.label })),
+    leagues: Object.entries(LEAGUES).map(([id, l]) => ({ id, label: l.label, periods: l.periods })),
     liveScores: hasScoresKey(),
     billing: { enabled: billing.enabled, priceCents: billing.priceCents, freeBoards: billing.freeBoards, testMode: billing.testMode },
     user: u ? { id: u.id, email: u.email, name: u.name, isOwner: u.is_owner, freeBoardsLeft: u.is_owner ? null : await freeBoardsLeft(u.id) } : null,
@@ -321,7 +322,7 @@ app.get('/api/admin/games', async (req, res) => {
   try {
     res.json({ games: await listGames(league, dates) });
   } catch (err) {
-    bad(res, `Could not load schedule: ${err.message}`, 502);
+    bad(res, err.code === 'PLAN' ? err.message : `Could not load schedule: ${err.message}`, err.code === 'PLAN' ? 402 : 502);
   }
 });
 
@@ -353,10 +354,13 @@ app.get('/api/admin/pools', async (req, res) => {
   });
 });
 
-function readPayouts(body, fallback) {
+const periodsFor = (league) => LEAGUES[league]?.periods || PERIODS;
+
+function readPayouts(body, fallback, league) {
   const src = body?.payouts || fallback || { q1: 20, q2: 20, q3: 20, final: 40 };
   const out = {};
-  for (const p of PERIODS) out[p] = Math.max(0, Math.min(100, Number(src[p]) || 0));
+  const allowed = periodsFor(league);
+  for (const p of PERIODS) out[p] = allowed.includes(p) ? Math.max(0, Math.min(100, Number(src[p]) || 0)) : 0;
   return out;
 }
 
@@ -368,7 +372,7 @@ app.post('/api/admin/pools', async (req, res) => {
   const home = b.home || {};
   const away = b.away || {};
   if (!cleanText(home.name) || !cleanText(away.name)) return bad(res, 'Both teams are required');
-  const payouts = readPayouts(b);
+  const payouts = readPayouts(b, null, league);
   const total = PERIODS.reduce((a, p) => a + payouts[p], 0);
   if (total > 100) return bad(res, 'Payouts add up to more than 100%');
   const slug = slugify(name);
@@ -440,7 +444,7 @@ app.patch('/api/admin/pools/:slug', async (req, res) => {
   const pool = await adminPool(req, res);
   if (!pool) return;
   const b = req.body || {};
-  const payouts = readPayouts(b, pool.payouts);
+  const payouts = readPayouts(b, pool.payouts, pool.league);
   if (PERIODS.reduce((a, p) => a + payouts[p], 0) > 100) return bad(res, 'Payouts add up to more than 100%');
   await query(
     `UPDATE pools SET name=$2, price_cents=$3, max_per_player=$4, payouts=$5::jsonb, notes=$6, payment_info=$7 WHERE id=$1`,
@@ -567,7 +571,7 @@ app.put('/api/admin/pools/:slug/scores/:period', async (req, res) => {
   const pool = await adminPool(req, res);
   if (!pool) return;
   const period = req.params.period;
-  if (!PERIODS.includes(period)) return bad(res, 'Bad period');
+  if (!periodsFor(pool.league).includes(period)) return bad(res, 'That period does not apply to this game');
   const home = parseInt(req.body?.home, 10);
   const away = parseInt(req.body?.away, 10);
   if (!(home >= 0 && away >= 0 && home < 1000 && away < 1000)) return bad(res, 'Enter both scores');

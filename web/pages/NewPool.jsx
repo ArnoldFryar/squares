@@ -20,6 +20,7 @@ export default function NewPool({ config, refresh }) {
   const [manual, setManual] = useState(!liveScores);
   const [game, setGame] = useState(null);
   const [date, setDate] = useState('');
+  const [q, setQ] = useState('');
   const [form, setForm] = useState({
     name: '',
     price: '10',
@@ -52,6 +53,12 @@ export default function NewPool({ config, refresh }) {
   };
   const autoName = (g) => (g ? `${g.away.abbr} @ ${g.home.abbr} Squares` : '');
 
+  const leagueInfo = leagues.find((l) => l.id === league);
+  const halves = !manual && leagueInfo?.periods && !leagueInfo.periods.includes('q1');
+  useEffect(() => {
+    if (halves) set('payouts', PRESETS.halfFinal.payouts);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [halves]);
   const total = Object.values(form.payouts).reduce((a, b) => a + (Number(b) || 0), 0);
 
   const submit = async (e) => {
@@ -114,15 +121,21 @@ export default function NewPool({ config, refresh }) {
                 <input type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{ width: 'auto' }} title="Leave blank for the next 7 days" />
                 {date && <button type="button" className="btn ghost sm" onClick={() => setDate('')}>Next 7 days</button>}
               </div>
-              <div className="small muted">Picking a scheduled game turns on live scoring, so winners fill in automatically each quarter.</div>
+              <div className="small muted">Picking a scheduled game turns on live scoring, so winners fill in automatically as each quarter or half ends.</div>
               {gamesErr && <div className="error">{gamesErr}. You can still enter the teams manually.</div>}
               {!games ? (
                 <div className="muted small">Loading schedule…</div>
               ) : games.length === 0 && !gamesErr ? (
                 <div className="muted small">No games found for that date.</div>
               ) : (
+                <>
+                {games.length > 12 && (
+                  <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search teams" />
+                )}
                 <div className="games">
-                  {games.map((g) => (
+                  {games
+                    .filter((g) => !q || `${g.away.name} ${g.home.name} ${g.away.abbr} ${g.home.abbr}`.toLowerCase().includes(q.toLowerCase()))
+                    .map((g) => (
                     <button type="button" key={g.id} className={`game ${game?.id === g.id ? 'sel' : ''}`} onClick={() => pickGame(g)}>
                       <div>
                         <div style={{ fontWeight: 700 }}>{g.away.name} @ {g.home.name}</div>
@@ -132,6 +145,7 @@ export default function NewPool({ config, refresh }) {
                     </button>
                   ))}
                 </div>
+                </>
               )}
             </>
           ) : (
@@ -160,7 +174,8 @@ export default function NewPool({ config, refresh }) {
               <span className="small muted" style={{ fontWeight: 600 }}>Payouts (% of pot)</span>
               <span className={`small num ${total > 100 ? '' : 'muted'}`} style={total > 100 ? { color: 'var(--red)' } : undefined}>Total {total}%</span>
             </div>
-            <div className="seg">
+            {halves && <div className="small muted">College basketball plays two halves, so it pays out at halftime and the final.</div>}
+            <div className="seg" style={halves ? { display: 'none' } : undefined}>
               {Object.entries(PRESETS).map(([k, p]) => (
                 <button type="button" key={k} className={JSON.stringify(p.payouts) === JSON.stringify(form.payouts) ? 'on' : ''} onClick={() => set('payouts', p.payouts)}>
                   {p.label}
@@ -168,7 +183,7 @@ export default function NewPool({ config, refresh }) {
               ))}
             </div>
             <div className="grid2 grid4" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
-              {Object.keys(PERIOD_NAMES).map((p) => (
+              {Object.keys(PERIOD_NAMES).filter((p) => !halves || p === 'q2' || p === 'final').map((p) => (
                 <label key={p} className="field">
                   {PERIOD_NAMES[p]}
                   <input type="number" min="0" max="100" inputMode="numeric" value={form.payouts[p]} onChange={(e) => set('payouts', { ...form.payouts, [p]: Number(e.target.value) })} />

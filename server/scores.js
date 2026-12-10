@@ -1,10 +1,16 @@
 // Live scores from the balldontlie API (https://www.balldontlie.io).
-// Requires BALLDONTLIE_API_KEY. Requests are spaced to respect the plan's
-// per-minute limit (BALLDONTLIE_RPM, default 5 for the free tier).
+// Requires BALLDONTLIE_API_KEY. Each league is its own subscription on balldontlie,
+// so requests are paced per league: BALLDONTLIE_RPM_<LEAGUE> (e.g. BALLDONTLIE_RPM_NCAAF=60),
+// falling back to BALLDONTLIE_RPM, default 5 (the free tier).
 
+const API = 'https://api.balldontlie.io';
+
+// periods: which payout periods the sport has. Basketball in college plays two halves.
 export const LEAGUES = {
-  nfl: { label: 'NFL', base: 'https://api.balldontlie.io/nfl/v1' },
-  nba: { label: 'NBA', base: 'https://api.balldontlie.io/v1' },
+  nfl: { label: 'NFL', base: `${API}/nfl/v1`, periods: ['q1', 'q2', 'q3', 'final'] },
+  ncaaf: { label: 'College Football', base: `${API}/ncaaf/v1`, periods: ['q1', 'q2', 'q3', 'final'] },
+  nba: { label: 'NBA', base: `${API}/v1`, periods: ['q1', 'q2', 'q3', 'final'] },
+  ncaab: { label: 'College Basketball', base: `${API}/ncaab/v1`, periods: ['q2', 'final'] },
 };
 
 export const hasScoresKey = () => !!process.env.BALLDONTLIE_API_KEY;
@@ -24,20 +30,29 @@ const COLORS = {
   },
 };
 
-// ---- request pacing ----
-const rpm = Math.max(1, Number(process.env.BALLDONTLIE_RPM || 5));
-const gapMs = Math.ceil(60000 / rpm) + 250;
-let nextSlot = 0;
-let chain = Promise.resolve();
+// Colleges have no built-in palette, so give each team a stable color from its abbreviation.
+const PALETTE = ['#1d4ed8', '#b91c1c', '#047857', '#7c3aed', '#c2410c', '#0e7490', '#be185d', '#4d7c0f', '#1e3a8a', '#9f1239'];
+function stableColor(abbr) {
+  let h = 0;
+  for (const ch of String(abbr)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return PALETTE[h % PALETTE.length];
+}
 
-function paced(fn) {
-  const run = chain.then(async () => {
-    const wait = nextSlot - Date.now();
+// ---- request pacing, one queue per league ----
+const queues = new Map();
+function paced(league, fn) {
+  if (!queues.has(league)) {
+    const rpm = Math.max(1, Number(process.env[`BALLDONTLIE_RPM_${league.toUpperCase()}`] || process.env.BALLDONTLIE_RPM || 5));
+    queues.set(league, { gapMs: Math.ceil(60000 / rpm) + 250, nextSlot: 0, chain: Promise.resolve() });
+  }
+  const q = queues.get(league);
+  const run = q.chain.then(async () => {
+    const wait = q.nextSlot - Date.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    nextSlot = Date.now() + gapMs;
+    q.nextSlot = Date.now() + q.gapMs;
     return fn();
   });
-  chain = run.catch(() => {});
+  q.chain = run.catch(() => {});
   return run;
 }
 
@@ -47,12 +62,14 @@ async function getJson(league, path, params = []) {
   const lg = LEAGUES[league];
   if (!lg) throw new Error('Unknown league');
   const qs = new URLSearchParams(params).toString();
-  return paced(async () => {
+  return paced(league, async () => {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 10000);
     try {
       const res = await fetch(`${lg.base}${path}${qs ? `?${qs}` : ''}`, { signal: ctrl.signal, headers: { Authorization: key } });
-      if (res.status === 401) throw new Error('Live scores key was rejected');
+      if (res.status === 401) {
+        throw Object.assign(new Error(`${lg.label} live scores aren't included in the current scores plan`), { code: 'PLAN' });
+      }
       if (res.status === 429) throw new Error('Live scores rate limit hit, retrying shortly');
       if (!res.ok) throw new Error(`Live scores error ${res.status}`);
       return await res.json();
@@ -63,59 +80,131 @@ async function getJson(league, path, params = []) {
 }
 
 // ---- normalization ----
-function team(league, t) {
-  const abbr = t?.abbreviation || 'TBD';
-  return { name: t?.full_name || t?.name || 'TBD', abbr, color: COLORS[league][abbr] || null };
-}
-
 const n = (v) => (v == null || v === '' ? null : Number(v));
 
-export function parseGame(league, g) {
-  const isNba = league === 'nba';
-  const hq = [1, 2, 3, 4].map((i) => n(isNba ? g[`home_q${i}`] : g[`home_team_q${i}`]));
-  const vq = [1, 2, 3, 4].map((i) => n(isNba ? g[`visitor_q${i}`] : g[`visitor_team_q${i}`]));
-  const statusText = String(g.status || '');
-  let state = 'pre';
-  if (g.status_state === 'in_progress' || g.status_state === 'delayed' || g.status_state === 'suspended') state = 'in';
-  else if (g.status_state === 'final') state = 'post';
-  else if (!g.status_state && /final/i.test(statusText)) state = 'post';
+function team(league, t) {
+  const abbr = t?.abbreviation || (t?.name || 'TBD').slice(0, 4).toUpperCase();
+  const color = COLORS[league]?.[abbr] || (league === 'ncaaf' || league === 'ncaab' ? stableColor(abbr) : null);
+  return { name: t?.full_name || t?.name || 'TBD', abbr, color };
+}
 
-  const period = isNba ? Number(g.period || 0) : hq.reduce((p, v, i) => (v != null || vq[i] != null ? i + 1 : p), 0);
-  const ORD = { '1st': 1, '2nd': 2, '3rd': 3, '4th': 4, ot: 5 };
-  const endMatch = statusText.toLowerCase().match(/end (?:of )?(?:the )?(1st|2nd|3rd|4th)/);
-  const curMatch = statusText.toLowerCase().match(/\b(1st|2nd|3rd|4th|ot)\b/);
-  const quarterDone = (p) => {
+function lifecycle(g) {
+  const s = g.status_state;
+  if (s === 'in_progress' || s === 'delayed' || s === 'suspended') return 'in';
+  if (s === 'final') return 'post';
+  if (!s && /final/i.test(String(g.status || ''))) return 'post';
+  return 'pre';
+}
+
+// Pull per-league fields into one shape: segment scores, totals, period and labels.
+function fields(league, g) {
+  switch (league) {
+    case 'nfl':
+      return {
+        home: [1, 2, 3, 4].map((i) => n(g[`home_team_q${i}`])),
+        away: [1, 2, 3, 4].map((i) => n(g[`visitor_team_q${i}`])),
+        homeScore: Number(g.home_team_score || 0),
+        awayScore: Number(g.visitor_team_score || 0),
+        period: null,
+        clock: '',
+        status: String(g.status || ''),
+        date: g.date,
+      };
+    case 'ncaaf':
+      return {
+        home: [1, 2, 3, 4].map((i) => n(g[`home_score_q${i}`])),
+        away: [1, 2, 3, 4].map((i) => n(g[`away_score_q${i}`])),
+        homeScore: Number(g.home_score || 0),
+        awayScore: Number(g.away_score || 0),
+        period: g.period == null ? null : Number(g.period),
+        clock: g.time || '',
+        status: String(g.status || ''),
+        date: g.date,
+      };
+    case 'nba':
+      return {
+        home: [1, 2, 3, 4].map((i) => n(g[`home_q${i}`])),
+        away: [1, 2, 3, 4].map((i) => n(g[`visitor_q${i}`])),
+        homeScore: Number(g.home_team_score || 0),
+        awayScore: Number(g.visitor_team_score || 0),
+        period: g.period == null ? null : Number(g.period),
+        clock: g.time && g.time !== 'Final' ? g.time : '',
+        status: String(g.status || ''),
+        date: g.datetime || g.date,
+      };
+    case 'ncaab':
+      return {
+        home: [n(g.home_score_h1), n(g.home_score_h2)],
+        away: [n(g.away_score_h1), n(g.away_score_h2)],
+        homeScore: Number(g.home_score || 0),
+        awayScore: Number(g.away_score || 0),
+        period: g.period == null ? null : Number(g.period),
+        clock: '',
+        status: String(g.period_detail || g.status || ''),
+        date: g.date,
+      };
+    default:
+      throw new Error('Unknown league');
+  }
+}
+
+const ORD = { '1st': 1, '2nd': 2, '3rd': 3, '4th': 4, ot: 5 };
+
+export function parseGame(league, g) {
+  const f = fields(league, g);
+  const state = lifecycle(g);
+  const halves = league === 'ncaab';
+  const segs = halves ? 2 : 4;
+  const text = f.status.toLowerCase();
+  // Status text varies ("End of 1st", "End Q1", "2nd Quarter", "Q3 4:12"), so normalize Q1-Q4 to ordinals first.
+  const norm = text.replace(/\bq([1-4])\b/g, (_m, d) => ['', '1st', '2nd', '3rd', '4th'][d]);
+  const endMatch = norm.match(/end (?:of )?(?:the )?(1st|2nd|3rd|4th)/);
+  const curMatch = norm.match(/\b(1st|2nd|3rd|4th|ot)\b/);
+
+  // Has segment p (1-based quarter, or half for college basketball) finished?
+  const segmentDone = (p) => {
     if (state === 'post') return true;
     if (state !== 'in') return false;
-    if (/half/i.test(statusText)) return p <= 2;
+    if (/halftime|^half$|end of (?:the )?1st half/.test(norm)) return halves ? p <= 1 : p <= 2;
     if (endMatch) return p <= ORD[endMatch[1]];
-    if (isNba && period > 0) return period > p;
+    if (f.period != null && f.period > 0) return f.period > p;
     if (curMatch) return p < ORD[curMatch[1]];
-    return (hq[p] != null || vq[p] != null) && (hq[p] || 0) + (vq[p] || 0) > 0; // fallback: next quarter has points
+    // Last resort: a later segment already has points on the board.
+    return f.home.slice(p).some((v) => v) || f.away.slice(p).some((v) => v);
   };
-  const cum = (arr, p) => arr.slice(0, p).reduce((a, b) => a + (b || 0), 0);
-  const scores = {};
-  [1, 2, 3].forEach((p) => {
-    if (quarterDone(p) && hq.slice(0, p).every((v) => v != null) && vq.slice(0, p).every((v) => v != null)) {
-      scores[`q${p}`] = { home: cum(hq, p), away: cum(vq, p) };
-    }
-  });
-  const homeScore = Number(g.home_team_score || 0);
-  const awayScore = Number(g.visitor_team_score || 0);
-  if (state === 'post') scores.final = { home: homeScore, away: awayScore };
 
-  let detail = statusText;
-  if (state === 'in' && isNba && g.time) detail = `${statusText} ${g.time}`.trim();
-  if (state === 'pre') detail = '';
+  // Cumulative score after p segments. Missing values count as 0 once the
+  // segment is over, as long as the feed has reported something for the game.
+  const cum = (arr, p) => arr.slice(0, p).reduce((a, b) => a + (b || 0), 0);
+  const hasData = (p) => f.home.slice(0, p).some((v) => v != null) || f.away.slice(0, p).some((v) => v != null);
+
+  const scores = {};
+  if (halves) {
+    if (segmentDone(1) && hasData(1)) scores.q2 = { home: cum(f.home, 1), away: cum(f.away, 1) };
+  } else {
+    [1, 2, 3].forEach((p) => {
+      if (segmentDone(p) && hasData(p)) scores[`q${p}`] = { home: cum(f.home, p), away: cum(f.away, p) };
+    });
+  }
+  if (state === 'post') scores.final = { home: f.homeScore, away: f.awayScore };
+
+  // Some feeds send only a short code ("in", "post"); build a readable label instead.
+  const codeOnly = /^(in|pre|post|live)$/i.test(f.status.trim());
+  const periodLabel = f.period > (halves ? 2 : 4) ? 'OT' : f.period ? `${halves ? 'H' : 'Q'}${f.period}` : '';
+  let detail = state === 'pre' ? '' : codeOnly ? (state === 'post' ? 'Final' : periodLabel) : f.status;
+  if (state === 'in' && f.clock && !detail.includes(f.clock)) detail = `${detail} ${f.clock}`.trim();
+  if (state === 'in' && !detail) detail = f.period ? `${halves ? 'Half' : 'Q'}${f.period}` : 'Live';
+
   return {
     id: String(g.id),
-    date: isNba ? g.datetime || g.date : g.date,
+    date: f.date,
     state,
     detail,
-    period,
-    home: { ...team(league, g.home_team), score: homeScore },
-    away: { ...team(league, g.visitor_team), score: awayScore },
+    period: f.period ?? f.home.reduce((p, v, i) => (v != null || f.away[i] != null ? i + 1 : p), 0),
+    home: { ...team(league, g.home_team), score: f.homeScore },
+    away: { ...team(league, g.visitor_team), score: f.awayScore },
     scores,
+    segments: segs,
   };
 }
 
@@ -124,14 +213,23 @@ const ymd = (d) => d.toISOString().slice(0, 10);
 const cache = new Map();
 export async function listGames(league, dateStr) {
   const start = dateStr ? new Date(`${dateStr.slice(0, 4)}-${dateStr.slice(4, 6)}-${dateStr.slice(6, 8)}T12:00:00Z`) : new Date();
-  const days = dateStr ? 1 : 8;
+  // College basketball has 100+ games a day, so default to a single day there.
+  const days = dateStr || league === 'ncaab' ? 1 : 8;
   const dates = Array.from({ length: days }, (_, i) => ymd(new Date(start.getTime() + i * 86400000)));
   const cacheKey = `${league}:${dates[0]}:${days}`;
   const hit = cache.get(cacheKey);
   if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.games;
-  const params = [['per_page', '100'], ...dates.map((d) => ['dates[]', d])];
-  const data = await getJson(league, '/games', params);
-  const games = (data.data || [])
+  const raw = [];
+  let cursor;
+  for (let page = 0; page < 4; page++) {
+    const params = [['per_page', '100'], ...dates.map((d) => ['dates[]', d])];
+    if (cursor) params.push(['cursor', String(cursor)]);
+    const data = await getJson(league, '/games', params);
+    raw.push(...(data.data || []));
+    cursor = data.meta?.next_cursor;
+    if (!cursor) break;
+  }
+  const games = raw
     .map((g) => parseGame(league, g))
     .sort((a, b) => new Date(a.date) - new Date(b.date))
     .map((g) => ({ id: g.id, date: g.date, state: g.state, detail: g.detail, home: g.home, away: g.away }));
