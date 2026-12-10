@@ -11,6 +11,55 @@ const PRESETS = {
   halfFinal: { label: 'Half & Final 50/50', payouts: { q1: 0, q2: 50, q3: 0, final: 50 } },
   final: { label: 'Final only', payouts: { q1: 0, q2: 0, q3: 0, final: 100 } },
 };
+const TZ = (() => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York';
+  } catch {
+    return 'America/New_York';
+  }
+})();
+const localDay = (d) => new Date(d).toLocaleDateString('en-CA');
+const todayStr = () => localDay(Date.now());
+const tomorrowStr = () => localDay(Date.now() + 86400000);
+function dayLabel(iso) {
+  const d = localDay(iso);
+  if (d === todayStr()) return 'Today';
+  if (d === tomorrowStr()) return 'Tomorrow';
+  return new Date(iso).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+}
+const SHORT = { ncaaf: 'College FB', ncaab: 'College BB' };
+const narrow = () => typeof window !== 'undefined' && window.innerWidth < 520;
+const timeLabel = (iso) => new Date(iso).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+
+function GameCard({ g, selected, onPick }) {
+  const live = g.state === 'in';
+  return (
+    <button type="button" className={`gcard ${selected ? 'sel' : ''}`} onClick={() => onPick(g)} aria-pressed={selected}>
+      <div className="gtime">
+        {live ? (
+          <>
+            <span className="pill red" style={{ padding: '2px 8px' }}><span className="dot-live" />Live</span>
+            {g.detail && <span className="tiny muted">{g.detail}</span>}
+          </>
+        ) : (
+          <span className="num">{timeLabel(g.date)}</span>
+        )}
+      </div>
+      <div className="gteams">
+        {[g.away, g.home].map((t, i) => (
+          <div key={i} className="tline">
+            <span className="tdot" style={{ background: t.color || (i ? '#1d4ed8' : '#b91c1c') }} />
+            <span className="tabbr">{t.abbr}</span>
+            <span className="tname">{t.name}</span>
+            {i === 1 && <span className="tiny dim">home</span>}
+          </div>
+        ))}
+      </div>
+      <div className={`gcheck ${selected ? 'on' : ''}`}>{selected ? '✓' : ''}</div>
+    </button>
+  );
+}
+
 export default function NewPool(props) {
   const [params] = useSearchParams();
   const slug = params.get('rematch');
@@ -46,7 +95,8 @@ function PoolForm({ config, refresh, source }) {
   const [gamesErr, setGamesErr] = useState('');
   const [manual, setManual] = useState(!liveScores);
   const [game, setGame] = useState(null);
-  const [date, setDate] = useState('');
+  const [dayMode, setDayMode] = useState('upcoming');
+  const [pickDate, setPickDate] = useState('');
   const [teamSearch, setTeamSearch] = useState('');
   const [scoringFormat, setScoringFormat] = useState(source?.scoringFormat || 'standard');
   const [form, setForm] = useState({
@@ -62,18 +112,33 @@ function PoolForm({ config, refresh, source }) {
   const [busy, setBusy] = useState(false);
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
+  // College basketball has too many games for a week view, so it starts on Today.
+  const busyLeague = league === 'ncaab';
+  const mode = busyLeague && dayMode === 'upcoming' ? 'today' : dayMode;
+  const day = mode === 'today' ? todayStr() : mode === 'tomorrow' ? tomorrowStr() : mode === 'pick' ? pickDate : '';
+
   useEffect(() => {
-    if (manual) return;
+    if (manual) return undefined;
+    if (mode === 'pick' && !pickDate) {
+      setGames([]);
+      return undefined;
+    }
+    let stale = false;
     setGames(null);
     setGamesErr('');
-    const dates = date ? date.replaceAll('-', '') : '';
-    api(`/api/admin/games?league=${league}${dates ? `&dates=${dates}` : ''}`)
-      .then((d) => setGames(d.games))
+    const qs = new URLSearchParams({ league, tz: TZ });
+    if (day) qs.set('day', day);
+    api(`/api/admin/games?${qs}`)
+      .then((d) => !stale && setGames(d.games))
       .catch((e) => {
+        if (stale) return;
         setGames([]);
         setGamesErr(e.message);
       });
-  }, [league, date, manual]);
+    return () => {
+      stale = true;
+    };
+  }, [league, day, mode, pickDate, manual]);
 
   const pickGame = (g) => {
     setGame(g);
@@ -158,42 +223,68 @@ function PoolForm({ config, refresh, source }) {
               <button type="button" className={manual ? 'on' : ''} onClick={() => setManual(true)}>Enter manually</button>
             </div>
           </div>
-          <div className="seg" aria-label="League">
+          <div className="chips" role="tablist" aria-label="League">
             {leagues.map((l) => (
-              <button type="button" key={l.id} className={league === l.id ? 'on' : ''} aria-pressed={league === l.id} onClick={() => changeLeague(l.id)}>
-                {l.label}
+              <button
+                type="button"
+                key={l.id}
+                role="tab"
+                aria-selected={league === l.id}
+                className={`chip ${league === l.id ? 'on' : ''}`}
+                onClick={() => changeLeague(l.id)}
+              >
+                {narrow() && SHORT[l.id] ? SHORT[l.id] : l.label}
               </button>
             ))}
           </div>
           {!manual ? (
             <>
-              <div className="row">
-                <input type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{ width: 'auto' }} title="Leave blank for the next 7 days" />
-                {date && <button type="button" className="btn ghost sm" onClick={() => setDate('')}>Next 7 days</button>}
+              <div className="chips" aria-label="When">
+                {!busyLeague && (
+                  <button type="button" className={`chip sm ${mode === 'upcoming' ? 'on' : ''}`} onClick={() => setDayMode('upcoming')}>{narrow() ? '7 days' : 'Next 7 days'}</button>
+                )}
+                <button type="button" className={`chip sm ${mode === 'today' ? 'on' : ''}`} onClick={() => setDayMode('today')}>Today</button>
+                <button type="button" className={`chip sm ${mode === 'tomorrow' ? 'on' : ''}`} onClick={() => setDayMode('tomorrow')}>Tomorrow</button>
+                <button type="button" className={`chip sm ${mode === 'pick' ? 'on' : ''}`} onClick={() => setDayMode('pick')}>{narrow() ? 'Date…' : 'Pick a date'}</button>
               </div>
-              <div className="small muted">Picking a scheduled game turns on live scoring, so winners fill in automatically as each quarter or half ends.</div>
+              {mode === 'pick' && (
+                <label className="field">
+                  Game date
+                  <input type="date" value={pickDate} min={todayStr()} onChange={(e) => setPickDate(e.target.value)} />
+                </label>
+              )}
               {gamesErr && <div className="error">{gamesErr}. You can still enter the teams manually.</div>}
               {!games ? (
-                <div className="muted small">Loading schedule…</div>
+                <div className="muted small">Loading games…</div>
+              ) : mode === 'pick' && !pickDate ? (
+                <div className="muted small">Choose a date to see games.</div>
               ) : games.length === 0 && !gamesErr ? (
-                <div className="muted small">No games found for that date.</div>
+                <div className="empty-games small muted">
+                  No upcoming games {mode === 'upcoming' ? 'in the next 7 days' : mode === 'pick' ? 'on that date' : mode}.{' '}
+                  {mode !== 'pick' && <button type="button" className="linkish" onClick={() => setDayMode('pick')}>Pick a date</button>}
+                </div>
               ) : (
                 <>
-                  {games.length > 12 && <input value={teamSearch} onChange={(e) => setTeamSearch(e.target.value)} placeholder="Search teams" aria-label="Search teams" />}
+                  {games.length > 10 && <input value={teamSearch} onChange={(e) => setTeamSearch(e.target.value)} placeholder="Search teams" aria-label="Search teams" />}
                   {teamSearch && !visibleGames.length && <div className="small muted">No games match that team.</div>}
-                  <div className="games">
-                    {visibleGames.map((g) => (
-                      <button type="button" key={g.id} className={`game ${game?.id === g.id ? 'sel' : ''}`} onClick={() => pickGame(g)}>
-                        <div>
-                          <div style={{ fontWeight: 700 }}>{g.away.name} @ {g.home.name}</div>
-                          <div className="small muted">{fmtTime(g.date)}{g.state !== 'pre' ? ` · ${g.detail}` : ''}</div>
-                        </div>
-                        <span className="pill gray">{game?.id === g.id ? 'Selected' : 'Pick'}</span>
-                      </button>
-                    ))}
+                  <div className="glist">
+                    {(() => {
+                      const out = [];
+                      let last = '';
+                      for (const g of visibleGames) {
+                        const label = dayLabel(g.date);
+                        if (label !== last) {
+                          out.push(<div key={`h-${label}`} className="gday">{label}</div>);
+                          last = label;
+                        }
+                        out.push(<GameCard key={g.id} g={g} selected={game?.id === g.id} onPick={pickGame} />);
+                      }
+                      return out;
+                    })()}
                   </div>
                 </>
               )}
+              <div className="tiny dim">Scheduled games get live scoring, so winners fill in automatically as each quarter or half ends.</div>
             </>
           ) : (
             <div className="stack">

@@ -326,9 +326,10 @@ app.use('/api/admin', requireUser);
 
 app.get('/api/admin/games', async (req, res) => {
   const league = String(req.query.league || 'nfl');
-  const dates = req.query.dates ? String(req.query.dates).replace(/[^0-9-]/g, '') : undefined;
+  const day = req.query.day ? String(req.query.day).replace(/[^0-9-]/g, '').slice(0, 10) : '';
+  const tz = req.query.tz ? String(req.query.tz).slice(0, 64) : 'America/New_York';
   try {
-    res.json({ games: await listGames(league, dates) });
+    res.json({ games: await listGames(league, { day, tz }), tz });
   } catch (err) {
     bad(res, err.code === 'PLAN' ? err.message : `Could not load schedule: ${err.message}`, err.code === 'PLAN' ? 402 : 502);
   }

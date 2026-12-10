@@ -94,6 +94,7 @@ function lifecycle(g) {
   const s = g.status_state;
   if (s === 'in_progress' || s === 'delayed' || s === 'suspended') return 'in';
   if (s === 'final') return 'post';
+  if (s === 'postponed' || s === 'canceled' || s === 'abandoned') return 'off';
   if (!s && /final/i.test(String(g.status || ''))) return 'post';
   return 'pre';
 }
@@ -220,19 +221,42 @@ export function parseGame(league, g) {
 }
 
 const ymd = (d) => d.toISOString().slice(0, 10);
+const DAY = 86400000;
+
+// YYYY-MM-DD for an instant in a given IANA time zone.
+export function localDate(when, tz) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(when));
+}
+
+export function safeTz(tz) {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return tz;
+  } catch {
+    return 'America/New_York';
+  }
+}
+
+// Games a commissioner could still run a pool on: not finished, not postponed,
+// and not started more than a few hours ago.
+export function selectable(games, { day, tz, now = Date.now() }) {
+  return games.filter((g) => {
+    if (g.state === 'post' || g.state === 'off') return false;
+    const start = new Date(g.date).getTime();
+    if (g.state !== 'in' && Number.isFinite(start) && start < now - 4 * 3600 * 1000) return false;
+    if (day) return Number.isFinite(start) ? localDate(start, tz) === day : true;
+    return true;
+  });
+}
 
 const cache = new Map();
-export async function listGames(league, dateStr) {
-  const start = dateStr ? new Date(`${dateStr.slice(0, 4)}-${dateStr.slice(4, 6)}-${dateStr.slice(6, 8)}T12:00:00Z`) : new Date();
-  // College basketball has 100+ games a day, so default to a single day there.
-  const days = dateStr || league === 'ncaab' ? 1 : 8;
-  const dates = Array.from({ length: days }, (_, i) => ymd(new Date(start.getTime() + i * 86400000)));
-  const cacheKey = `${league}:${dates[0]}:${days}`;
+async function fetchDates(league, dates) {
+  const cacheKey = `${league}:${dates.join(',')}`;
   const hit = cache.get(cacheKey);
-  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.games;
+  if (hit && Date.now() - hit.at < 2 * 60 * 1000) return hit.games;
   const raw = [];
   let cursor;
-  for (let page = 0; page < 4; page++) {
+  for (let page = 0; page < 6; page++) {
     const params = [['per_page', '100'], ...dates.map((d) => ['dates[]', d])];
     if (cursor) params.push(['cursor', String(cursor)]);
     const data = await getJson(league, '/games', params);
@@ -240,12 +264,31 @@ export async function listGames(league, dateStr) {
     cursor = data.meta?.next_cursor;
     if (!cursor) break;
   }
+  const seen = new Set();
   const games = raw
     .map((g) => parseGame(league, g))
-    .sort((a, b) => new Date(a.date) - new Date(b.date))
+    .filter((g) => (seen.has(g.id) ? false : seen.add(g.id)))
     .map((g) => ({ id: g.id, date: g.date, state: g.state, detail: g.detail, home: g.home, away: g.away }));
   cache.set(cacheKey, { at: Date.now(), games });
   return games;
+}
+
+// day: a local YYYY-MM-DD in tz, or empty for "upcoming" (the next 7 days).
+// The feed's own date filter may be UTC or local, so fetch a day on each side and filter by local start time.
+export async function listGames(league, { day, tz } = {}) {
+  tz = safeTz(tz || 'America/New_York');
+  let dates;
+  if (day && /^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    const mid = new Date(`${day}T12:00:00Z`).getTime();
+    dates = [ymd(new Date(mid - DAY)), day, ymd(new Date(mid + DAY))];
+  } else {
+    day = '';
+    const span = league === 'ncaab' ? 2 : 8;
+    const today = new Date(`${localDate(Date.now(), tz)}T12:00:00Z`).getTime();
+    dates = Array.from({ length: span + 1 }, (_, i) => ymd(new Date(today + (i - 1) * DAY)));
+  }
+  const all = await fetchDates(league, dates);
+  return selectable(all, { day, tz }).sort((a, b) => new Date(a.date) - new Date(b.date));
 }
 
 export async function fetchEvent(league, id) {
