@@ -768,15 +768,22 @@ if (fs.existsSync(dist)) {
   app.use(express.static(dist, { index: false, maxAge: '1h' }));
   const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const setAttr = (html, re, value) => html.replace(re, (_m, prefix) => prefix + esc(value));
-  const withMeta = (title, desc, url) => {
+  const withMeta = (title, desc, url, image) => {
     let html = shell.replace(/<title>[^<]*<\/title>/, () => `<title>${esc(title)}</title>`);
     html = setAttr(html, /(property="og:title" content=")[^"]*/, title);
     html = setAttr(html, /(name="twitter:title" content=")[^"]*/, title);
     html = setAttr(html, /(name="description" content=")[^"]*/, desc);
     html = setAttr(html, /(property="og:description" content=")[^"]*/, desc);
     html = setAttr(html, /(name="twitter:description" content=")[^"]*/, desc);
+    if (image) {
+      html = setAttr(html, /(property="og:image" content=")[^"]*/, image.url);
+      html = setAttr(html, /(name="twitter:image" content=")[^"]*/, image.url);
+      html = setAttr(html, /(property="og:image:alt" content=")[^"]*/, image.alt);
+      html = setAttr(html, /(name="twitter:image:alt" content=")[^"]*/, image.alt);
+    }
     return setAttr(html, /(property="og:url" content=")[^"]*/, url);
   };
+  const BOARD_IMAGE = { url: 'https://www.gotsquares.com/og-board.png', alt: 'Grab a square on this GotSquares board. No app needed.' };
   app.get('/demo', (_req, res) => {
     res.set('X-Robots-Tag', 'noindex').type('html').send(withMeta(
       'Try a demo board | GotSquares',
@@ -793,8 +800,23 @@ if (fs.existsSync(dist)) {
         const { rows } = await query('SELECT COUNT(*)::int AS n FROM squares WHERE pool_id = $1', [pool.id]);
         const left = 100 - rows[0].n;
         const price = pool.price_cents ? `$${(pool.price_cents / 100).toFixed(pool.price_cents % 100 ? 2 : 0)} a square` : 'Free to play';
-        const desc = `${pool.away_team} at ${pool.home_team}. ${price}. ${left} squares left. Tap to grab yours, no app needed.`;
-        return res.type('html').send(withMeta(`Grab a square: ${pool.name}`, desc, `https://www.gotsquares.com/p/${pool.slug}`));
+        const matchup = `${pool.away_team} at ${pool.home_team}.`;
+        const open = pool.status === 'open' && pool.activated !== false;
+        let title = `Grab a square: ${pool.name}`;
+        let desc = `${matchup} ${price}. ${left} squares left. Tap to grab yours, no app needed.`;
+        if (pool.status === 'final') {
+          title = `Final: ${pool.name}`;
+          desc = `${matchup} The game is over. See who won each quarter.`;
+        } else if (pool.status === 'live') {
+          title = `Live now: ${pool.name}`;
+          desc = `${matchup} Follow the board as live scores fill in the winners.`;
+        } else if (!open || left <= 0) {
+          title = `${pool.name} | GotSquares`;
+          if (pool.status === 'locked') desc = `${matchup} The board is locked. Check your squares and follow the numbers live.`;
+          else if (left <= 0) desc = `${matchup} The board is full. Check your squares and follow the game live.`;
+          else desc = `${matchup} ${price}. The board opens soon.`;
+        }
+        return res.type('html').send(withMeta(title, desc, `https://www.gotsquares.com/p/${pool.slug}`, BOARD_IMAGE));
       }
     } catch (err) {
       console.warn('[meta]', err.message);

@@ -313,3 +313,24 @@ html, body { overflow-x: hidden; }
 .linkish { background: none; border: none; color: var(--green); font-weight: 700; cursor: pointer; padding: 0; font-size: inherit; }
 .empty-games { padding: 14px; border: 1px dashed var(--line-2); border-radius: 12px; text-align: center; }
 @media (max-width: 520px) { .chip { padding: 8px 13px; font-size: 13.5px; } .chip.sm { padding: 6px 11px; font-size: 13px; } }
+
+/* Landing hero: a sample live board */
+.hero-board { margin: 6px 0 0; width: min(360px, 100%); background: linear-gradient(180deg, var(--panel), var(--bg-2)); border: 1px solid var(--line-2); border-radius: 22px; padding: 14px; box-shadow: var(--shadow), 0 0 0 6px rgba(15, 23, 41, 0.6); display: grid; gap: 10px; text-align: left; }
+.hb-head, .hb-foot, .hb-score { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.hb-score { font-size: 15px; padding: 8px 10px; background: var(--panel-2); border-radius: 10px; }
+.hb-score .num { font-weight: 800; font-size: 18px; }
+.hb-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+.hb-row { display: contents; }
+.hb-digit, .hb-cell { aspect-ratio: 1; display: grid; place-items: center; border-radius: 7px; font-size: 11px; font-weight: 700; overflow: hidden; white-space: nowrap; }
+.hb-digit { background: var(--panel-2); border: 1px solid var(--line-2); font-size: 15px; font-weight: 800; }
+.hb-digit.hit { background: var(--gold); color: var(--gold-ink); border-color: var(--gold); }
+.hb-cell { background: var(--panel-2); border: 1px solid var(--line); color: #cbd5e1; }
+.hb-cell.open { background: transparent; }
+.hb-cell.you { background: #0d2a1a; border-color: #1d5c37; color: #86efac; }
+.hb-cell.win { background: linear-gradient(160deg, #ffd34d, var(--gold)); border-color: #ffd34d; color: var(--gold-ink); box-shadow: 0 0 0 2px rgba(245, 179, 1, 0.35), 0 6px 18px rgba(245, 179, 1, 0.25); }
+.hb-foot { font-size: 14px; padding-top: 2px; }
+
+/* "Run your own board" prompt on guest boards */
+.run-own { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; border-color: #1d5c37; background: linear-gradient(180deg, #0f2a1c, var(--bg-2)); }
+.run-own h3 { margin: 0 0 4px; }
+.tv-credit { text-align: center; }

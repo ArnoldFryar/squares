@@ -49,6 +49,7 @@ export function TvBoardView({ data, qrSrc, boardUrl, demo = false }) {
             <div className="muted num">{100 - summary.claimed} squares left · {pool.priceCents ? money(pool.priceCents) : 'free'} each</div>
           </div>
         )}
+        {!demo && <div className="tiny dim tv-credit">Run your own board at gotsquares.com</div>}
       </div>
     </div>
   );

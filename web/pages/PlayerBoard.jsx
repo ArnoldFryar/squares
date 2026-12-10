@@ -1,7 +1,7 @@
 import { useMemo, useState, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api, usePool, money, fmtTime, getClaims, saveClaims, getProfile, saveProfile, shareLink } from '../lib.js';
-import { Board, Matchup, Results, StatusPill, Modal, Toast, Spinner, Legend, Footer, DrawTimestamp, DrawVerification } from '../components.jsx';
+import { Board, Matchup, Results, StatusPill, Modal, Toast, Spinner, Legend, Footer, DrawTimestamp, DrawVerification, RunYourOwn, RUN_OWN_URL } from '../components.jsx';
 
 export default function PlayerBoard() {
   const { slug } = useParams();
@@ -143,6 +143,8 @@ export default function PlayerBoard() {
           <Results summary={summary} />
         </div>
 
+        {pool.status === 'final' && <RunYourOwn final />}
+
         {mySquares.length > 0 && (
           <div className="card">
             <div className="card-title">
@@ -184,6 +186,8 @@ export default function PlayerBoard() {
             )}
           </div>
         )}
+
+        {pool.status !== 'final' && <RunYourOwn />}
       </div>
 
       <Footer />
@@ -239,6 +243,9 @@ export default function PlayerBoard() {
           )}
           <p className="small dim" style={{ margin: 0 }}>Numbers get drawn once the board locks. This page updates live.</p>
           <button className="btn primary block" onClick={() => setDone(null)}>Got it</button>
+          <p className="small muted" style={{ margin: 0, textAlign: 'center' }}>
+            Running a pool for your own group? <a href={RUN_OWN_URL}>Your first board is free.</a>
+          </p>
         </Modal>
       )}
       <Toast text={toast} onDone={clearToast} />

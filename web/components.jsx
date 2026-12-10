@@ -23,6 +23,22 @@ export function Footer() {
   );
 }
 
+// Players who enjoy a board are the best leads for new commissioners. A plain link (not a router Link)
+// so the server sees the utm tags and credits the signup to the board.
+export const RUN_OWN_URL = '/?utm_source=gotsquares&utm_medium=board&utm_campaign=run_your_own';
+
+export function RunYourOwn({ final = false }) {
+  return (
+    <div className="card run-own no-print">
+      <div>
+        <h3>{final ? 'Had fun? Run the next one.' : 'Want a board like this for your group?'}</h3>
+        <div className="small muted">Set one up in two minutes and share one link. Your first board is free.</div>
+      </div>
+      <a className="btn primary" href={RUN_OWN_URL}>Run your own board</a>
+    </div>
+  );
+}
+
 export const teamColor = (t, fallback) => (t?.color && /^#[0-9a-f]{6}$/i.test(t.color) ? t.color : fallback);
 
 export function Spinner() {
