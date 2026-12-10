@@ -25,7 +25,7 @@ export default function Landing({ config }) {
       />
       <div className="wrap stack" style={{ gap: 28 }}>
         <section className="hero">
-          <span className="pill green">Football squares, done right</span>
+          <span className="pill green">Got squares?</span>
           <h1 className="hero-title">Run your squares pool<br />from your phone.</h1>
           <p className="hero-sub muted">
             Create a board, share a link and let everyone grab their squares. Live scores pick the winners. You keep handling the money your way.

@@ -8,7 +8,7 @@ export function TopBar({ right }) {
     <div className="topbar no-print">
       <Link to="/" className="brand">
         <img src="/icon.svg" alt="" />
-        Squares
+        GotSquares
       </Link>
       <div className="row">{right}</div>
     </div>

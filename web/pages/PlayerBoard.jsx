@@ -85,7 +85,7 @@ export default function PlayerBoard() {
       <div className="topbar no-print">
         <Link to="/" className="brand">
           <img src="/icon.svg" alt="" />
-          Squares
+          GotSquares
         </Link>
         <button className="btn sm" onClick={share}>Share</button>
       </div>

@@ -1,6 +1,6 @@
 {
-  "name": "Squares",
-  "short_name": "Squares",
+  "name": "GotSquares",
+  "short_name": "GotSquares",
   "description": "Football squares pools for your crew",
   "start_url": "/",
   "display": "standalone",

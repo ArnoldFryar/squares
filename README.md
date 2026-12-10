@@ -1,4 +1,6 @@
-# Squares
+# GotSquares
+
+Live at https://www.gotsquares.com
 
 A self-hosted football squares pool manager. Create a 10x10 board, share one link, let players claim squares from their phones, track who has paid, draw the numbers and let live scores fill in the winners.
 

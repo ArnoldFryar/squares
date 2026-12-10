@@ -44,7 +44,7 @@ export async function createCheckout({ user, pool, origin }) {
         price_data: {
           currency: 'usd',
           unit_amount: billing.priceCents,
-          product_data: { name: 'Squares board', description: pool.name.slice(0, 200) },
+          product_data: { name: 'GotSquares board', description: pool.name.slice(0, 200) },
         },
       },
     ],
