@@ -12,6 +12,8 @@ export function Footer() {
         <Link to="/terms">Terms</Link>
         <Link to="/privacy">Privacy</Link>
         <Link to="/refunds">Refunds</Link>
+        <a href="/football-squares-printable.html">Printable templates</a>
+        <a href="/how-to-play-football-squares.html">How to play</a>
         <a href={`mailto:${CONTACT_EMAIL}?subject=GotSquares%20help`}>Contact</a>
       </div>
       <div className="tiny dim" style={{ marginTop: 8 }}>

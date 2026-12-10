@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="robots" content="noindex" />
+  <title>Printable squares sheet | GotSquares</title>
+  <link rel="stylesheet" href="/printables/sheet.css" />
+  <style>body { margin: 0; background: #fff; }</style>
+</head>
+<body>
+  <div id="sheet"></div>
+  <script src="/printables/sheet.js"></script>
+  <script>
+    const q = new URLSearchParams(location.search);
+    GotSquaresSheet.renderSheet(document.getElementById('sheet'), {
+      size: Number(q.get('size')) || 100,
+      sport: q.get('sport') || 'football',
+      numbers: q.get('numbered') === '1' ? GotSquaresSheet.drawNumbers() : null,
+    });
+  </script>
+</body>
+</html>

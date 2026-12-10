@@ -753,7 +753,15 @@ async function pollLive() {
 const dist = path.resolve('dist');
 if (fs.existsSync(dist)) {
   const shell = fs.readFileSync(path.join(dist, 'index.html'), 'utf8');
-  app.get(['/', '/index.html', '/football-squares-printable.html', '/signup', '/demo'], captureSignupSource);
+  const TEMPLATE_PAGES = [
+    '/football-squares-printable.html',
+    '/50-square-football-pool.html',
+    '/25-square-football-pool.html',
+    '/football-squares-with-numbers.html',
+    '/basketball-squares-printable.html',
+    '/how-to-play-football-squares.html',
+  ];
+  app.get(['/', '/index.html', ...TEMPLATE_PAGES, '/signup', '/demo'], captureSignupSource);
   app.get(['/', '/index.html'], (_req, res) => {
     res.links({ canonical: 'https://www.gotsquares.com/' }).type('html').send(shell);
   });
