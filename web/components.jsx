@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { fmtTime, money, PERIOD_SHORT, STATUS_META } from './lib.js';
 
@@ -135,23 +135,44 @@ export function Matchup({ pool, compact }) {
   );
 }
 
-export function Results({ summary }) {
+// Pass `pool` to show "Share win" buttons; a pool with no price shows bragging rights instead of amounts.
+export function Results({ summary, pool }) {
   const results = summary.results.filter((r) => !r.merged);
+  const free = pool && !pool.priceCents;
+  const [sharing, setSharing] = useState(null);
+  const share = async (r) => {
+    setSharing(r.period);
+    try {
+      const { shareWin } = await import('./winCard.js');
+      await shareWin(pool, r);
+    } finally {
+      setSharing(null);
+    }
+  };
   return (
     <div className={`results${results.length === 5 ? ' overtime' : results.length === 2 ? ' halves' : ''}`}>
       {results.map((r) => (
         <div key={r.period} className={`result ${r.winner ? 'won' : ''}`}>
           <div className="lbl">{r.label}</div>
-          <div className="amt num money">{r.pct ? money(r.amount) : '—'}</div>
+          {free ? (
+            <div className="amt brag" aria-label="Bragging rights">{r.pct ? '🏆' : '—'}</div>
+          ) : (
+            <div className="amt num money">{r.pct ? money(r.amount) : '—'}</div>
+          )}
           {r.score ? (
             <>
               <div className="sc num">
                 {r.score.away} – {r.score.home}
               </div>
               <div className="who">{r.winner?.name || (r.winner ? 'Unclaimed' : 'Waiting on draw')}</div>
+              {pool && r.winner?.name && (
+                <button type="button" className="btn sm share-win" disabled={sharing === r.period} onClick={() => share(r)}>
+                  {sharing === r.period ? 'Making image…' : 'Share win'}
+                </button>
+              )}
             </>
           ) : (
-            <div className="sc"><span className="money">{r.pct ? `${r.pct}% of pot` : 'Not paid out'}</span></div>
+            <div className="sc">{free ? (r.pct ? 'Up for grabs' : 'Not scored') : <span className="money">{r.pct ? `${r.pct}% of pot` : 'Not paid out'}</span>}</div>
           )}
         </div>
       ))}

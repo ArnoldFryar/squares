@@ -31,12 +31,12 @@ export function TvBoardView({ data, qrSrc, boardUrl, demo = false }) {
           ))}
         </div>
         <div className="card stack" style={{ gap: 10 }}>
-          <div className="spread"><b>Payouts</b><span className="muted num money">Pot {money(summary.pot)}</span></div>
+          <div className="spread"><b>{pool.priceCents ? 'Payouts' : 'Winners'}</b>{pool.priceCents ? <span className="muted num money">Pot {money(summary.pot)}</span> : <span className="muted">🏆 Bragging rights</span>}</div>
           {summary.results.filter((r) => !r.merged).map((r) => (
             <div key={r.period} className="spread" style={{ fontSize: 18 }}>
               <span className="muted">{r.label}</span>
               <span>
-                {r.winner ? <b style={{ color: 'var(--gold)' }}>{r.winner.name || 'Unclaimed'}</b> : <span className="num money">{r.pct ? money(r.amount) : '—'}</span>}
+                {r.winner ? <b style={{ color: 'var(--gold)' }}>{r.winner.name || 'Unclaimed'}</b> : <span className="num money">{r.pct ? (pool.priceCents ? money(r.amount) : '🏆') : '—'}</span>}
               </span>
             </div>
           ))}

@@ -115,7 +115,7 @@ export default function ManagePool({ config, refresh }) {
           </>
         }
       />
-      <div className="wrap stack">
+      <div className={`wrap stack${pool.priceCents ? '' : ' free-board'}`}>
         <div className="card stack">
           <div className="spread">
             <div className="stack" style={{ gap: 4 }}>
@@ -408,8 +408,8 @@ function ScoresTab({ data, base, run }) {
   return (
     <div className="stack">
       <div className="card">
-        <div className="card-title"><h2><span className="money">Payouts</span><span className="record-only">Winners</span></h2><span className="small muted money">{money(summary.pot)} pot from {summary.claimed} squares</span></div>
-        <Results summary={summary} />
+        <div className="card-title"><h2><span className="money">Payouts</span><span className="record-only">Winners</span></h2><span className="small muted money">{money(summary.pot)} pot from {summary.claimed} squares</span>{!pool.priceCents && <span className="small muted">🏆 Winners get bragging rights</span>}</div>
+        <Results summary={summary} pool={pool} />
       </div>
       <div className="card stack">
         <div className="spread">

@@ -383,3 +383,9 @@ html, body { overflow-x: hidden; }
 .create-bar-info { min-width: 0; }
 .create-bar-info > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 420px) { .thome { display: none; } }
+/* Free boards ($0 a square): no money anywhere, winners play for bragging rights */
+.free-board .money, .free-board .cell .paid, .free-board .cell .unpaid { display: none !important; }
+.free-board .record-only { display: inline; }
+.free-board .stats { grid-template-columns: 1fr; }
+.result .amt.brag { font-size: 20px; }
+.result .share-win { justify-self: start; margin-top: 4px; }

@@ -89,7 +89,7 @@ export default function PlayerBoard() {
         </Link>
         <button className="btn sm" onClick={share}>Share</button>
       </div>
-      <div className="wrap stack">
+      <div className={`wrap stack${pool.priceCents ? '' : ' free-board'}`}>
         <div className="card stack">
           <div className="spread">
             <div className="stack" style={{ gap: 4 }}>
@@ -118,7 +118,7 @@ export default function PlayerBoard() {
 
         {myWins.length > 0 && (
           <div className="success">
-            🏆 You hit {myWins.map((r) => r.label).join(', ')}<span className="money"> ({myWins.map((r) => money(r.amount)).join(', ')})</span>. See the commissioner to collect.
+            🏆 You hit {myWins.map((r) => r.label).join(', ')}<span className="money"> ({myWins.map((r) => money(r.amount)).join(', ')})</span>.{pool.priceCents ? ' See the commissioner to collect.' : ' Bragging rights are yours.'}
           </div>
         )}
 
@@ -138,9 +138,9 @@ export default function PlayerBoard() {
         <div className="card">
           <div className="card-title">
             <h2><span className="money">Payouts</span><span className="record-only">Winners</span></h2>
-            <span className="small muted">Last digit of each team's score</span>
+            <span className="small muted">{pool.priceCents ? "Last digit of each team's score" : '🏆 Winners get bragging rights'}</span>
           </div>
-          <Results summary={summary} />
+          <Results summary={summary} pool={pool} />
         </div>
 
         {pool.status === 'final' && <RunYourOwn final />}
