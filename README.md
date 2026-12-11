@@ -55,6 +55,7 @@ For frontend development, run `npm start` in one terminal and `npm run dev` in a
 | `STRIPE_SECRET_KEY` | Enables per-board billing via Stripe Checkout. Use an `sk_test_` key to try it safely. |
 | `STRIPE_WEBHOOK_SECRET` | Optional. Verifies Stripe webhooks at `/api/stripe/webhook` as a backup to the return-page check. |
 | `RESEND_API_KEY` | Optional. Turns on winner and reminder emails and self-serve password reset emails through [Resend](https://resend.com). Without it, the forgot-password page asks people to email you, and the owner panel makes reset links. |
+| `EMAIL_REPLY_TO` | Optional. Address that receives replies to app emails, since the sender address has no inbox. |
 | `EMAIL_FROM` | Sender for those emails, on a domain verified in Resend (default `GotSquares <hello@gotsquares.com>`). |
 | `SITE_URL` | Base URL used in reset links and alert emails (default `https://www.gotsquares.com`). |
 | `EMAIL_JOB_MS` | How often the email alert job runs, in ms (default 60000). |

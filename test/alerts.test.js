@@ -55,7 +55,7 @@ test('auto-draw fills, winner emails and board reminders run once each', { timeo
   const app = spawn(process.execPath, ['--import', fixture, 'server/index.js'], {
     env: {
       ...process.env, DATABASE_URL: '', DATA_DIR: dir, PORT: String(port),
-      BALLDONTLIE_API_KEY: '', STRIPE_SECRET_KEY: '', RESEND_API_KEY: 're_test_fixture',
+      BALLDONTLIE_API_KEY: '', STRIPE_SECRET_KEY: '', RESEND_API_KEY: 're_test_fixture', EMAIL_REPLY_TO: 'help@example.test',
       SESSION_SECRET: 'alerts-test-session', OWNER_EMAIL: 'owner@example.test',
       EMAIL_JOB_MS: '200', WINNER_EMAIL_DELAY_MS: '0', REMINDER_LEAD_MS: String(3 * 3600 * 1000), REMINDER_MIN_AGE_MS: '0',
     },
@@ -136,6 +136,7 @@ test('auto-draw fills, winner emails and board reminders run once each', { timeo
   assert.match(mail[0].subject, /End of Q1 winner in Alerts board/);
   assert.match(mail[0].text, /Hi Winner/);
   assert.match(mail[0].text, /Payout: \$100\./);
+  assert.deepEqual(mail[0].reply_to, ['help@example.test']);
   data = (await request(auto.admin, { cookie })).body;
   assert.equal(data.audit.filter((a) => a.action === 'winner_email').length, 1);
 
