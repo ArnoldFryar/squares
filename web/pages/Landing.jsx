@@ -108,6 +108,7 @@ export default function Landing({ config }) {
             <Link className="btn primary" to="/signup">Create your first board free</Link>
             <Link className="btn" to="/demo">Try a demo board</Link>
           </div>
+          <Link className="small showcase-link" to="/showcase">▶ Watch a full game play out</Link>
           <HeroBoard />
           <p className="small muted">Prefer paper? <a href="/football-squares-printable.html">Free printable templates</a> (100, 50 and 25 squares, basketball, numbers drawn) · <a href="/how-to-play-football-squares.html">How to play squares</a></p>
         </section>

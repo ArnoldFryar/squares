@@ -91,7 +91,7 @@ export default function DemoBoard({ config }) {
         <div className="spread">
           <div>
             <h1>Try a demo board</h1>
-            <p className="small muted" style={{ margin: 0 }}>Sample names and amounts. Your changes stay on this page.</p>
+            <p className="small muted" style={{ margin: 0 }}>Sample names and amounts. Your changes stay on this page. <Link to="/showcase">Watch a full game play out</Link></p>
           </div>
           <button className="btn ghost sm" onClick={reset}>Reset demo</button>
         </div>
