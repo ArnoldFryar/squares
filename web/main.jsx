@@ -2,7 +2,7 @@ import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import './styles.css';
-import { api } from './lib.js';
+import { api, initRecordMode } from './lib.js';
 import { Spinner } from './components.jsx';
 import Home from './pages/Home.jsx';
 import Landing from './pages/Landing.jsx';
@@ -50,6 +50,8 @@ function App() {
     </Routes>
   );
 }
+
+initRecordMode();
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>

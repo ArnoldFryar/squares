@@ -140,21 +140,21 @@ export default function DemoBoard({ config }) {
                 ['Collected', money(summary.collected)],
                 ['Outstanding', money(summary.pot - summary.collected)],
               ].map(([label, value]) => (
-                <div className="stat" key={label}><div className="k">{label}</div><div className="v num">{value}</div></div>
+                <div className={`stat${label === 'Claimed' ? '' : ' money'}`} key={label}><div className="k">{label}</div><div className="v num">{value}</div></div>
               ))}
             </div>
             <div className="card stack">
               <h2>Players</h2>
               <div className="table-scroll">
                 <table>
-                  <thead><tr><th>Player</th><th>Owes</th><th>Status</th><th /></tr></thead>
+                  <thead><tr><th>Player</th><th className="money">Owes</th><th className="money">Status</th><th className="money" /></tr></thead>
                   <tbody>
                     {squares.map(({ idx, name, paid }) => (
                       <tr key={idx}>
                         <td>{name}</td>
-                        <td className="num">{paid ? '—' : money(PRICE)}</td>
-                        <td><span className={`pill ${paid ? 'green' : 'red'}`}>{paid ? 'Paid' : 'Unpaid'}</span></td>
-                        <td>
+                        <td className="num money">{paid ? '—' : money(PRICE)}</td>
+                        <td className="money"><span className={`pill ${paid ? 'green' : 'red'}`}>{paid ? 'Paid' : 'Unpaid'}</span></td>
+                        <td className="money">
                           <button className="btn sm" onClick={() => setSquares((current) => current.map((sq) => sq.idx === idx ? { ...sq, paid: !paid } : sq))}>
                             {paid ? 'Mark unpaid' : 'Mark paid'}
                           </button>

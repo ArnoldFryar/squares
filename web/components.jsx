@@ -39,6 +39,23 @@ export function RunYourOwn({ final = false }) {
   );
 }
 
+// "Washington Wizards" -> "Wizards" on narrow screens, where long city names get cut off.
+export function shortTeamName(name) {
+  const words = String(name || '').trim().split(/\s+/);
+  return words.length > 1 && name.length > 12 ? words[words.length - 1] : name;
+}
+
+function TeamName({ name }) {
+  const short = shortTeamName(name);
+  if (short === name) return <div className="team-name">{name}</div>;
+  return (
+    <div className="team-name" title={name}>
+      <span className="full-name">{name}</span>
+      <span className="short-name">{short}</span>
+    </div>
+  );
+}
+
 export const teamColor = (t, fallback) => (t?.color && /^#[0-9a-f]{6}$/i.test(t.color) ? t.color : fallback);
 
 export function Spinner() {
@@ -93,7 +110,7 @@ export function Matchup({ pool, compact }) {
       <div className="team">
         <div className="team-badge" style={{ background: awayC }}>{pool.away.abbr}</div>
         <div style={{ minWidth: 0 }}>
-          <div className="team-name">{pool.away.name}</div>
+          <TeamName name={pool.away.name} />
           <div className="tiny muted team-hint">Away · across the top</div>
         </div>
       </div>
@@ -109,7 +126,7 @@ export function Matchup({ pool, compact }) {
       </div>
       <div className="team right">
         <div style={{ minWidth: 0 }}>
-          <div className="team-name">{pool.home.name}</div>
+          <TeamName name={pool.home.name} />
           <div className="tiny muted team-hint">Home · down the side</div>
         </div>
         <div className="team-badge" style={{ background: homeC }}>{pool.home.abbr}</div>
@@ -125,7 +142,7 @@ export function Results({ summary }) {
       {results.map((r) => (
         <div key={r.period} className={`result ${r.winner ? 'won' : ''}`}>
           <div className="lbl">{r.label}</div>
-          <div className="amt num">{r.pct ? money(r.amount) : '—'}</div>
+          <div className="amt num money">{r.pct ? money(r.amount) : '—'}</div>
           {r.score ? (
             <>
               <div className="sc num">
@@ -134,7 +151,7 @@ export function Results({ summary }) {
               <div className="who">{r.winner?.name || (r.winner ? 'Unclaimed square' : 'Waiting on draw')}</div>
             </>
           ) : (
-            <div className="sc">{r.pct ? `${r.pct}% of pot` : 'Not paid out'}</div>
+            <div className="sc"><span className="money">{r.pct ? `${r.pct}% of pot` : 'Not paid out'}</span></div>
           )}
         </div>
       ))}
@@ -145,6 +162,16 @@ export function Results({ summary }) {
 function shortName(name) {
   if (!name) return '';
   return name.length > 14 ? `${name.slice(0, 13)}…` : name;
+}
+
+// Phone cells fit about four characters, so show a label that reads without an ellipsis:
+// short names as is, "Mark Smith" -> "MS", "Marcus" -> "Marc".
+export function tinyName(name) {
+  const n = String(name || '').trim();
+  if (n.length <= 4) return n;
+  const words = n.split(/\s+/).filter(Boolean);
+  if (words.length > 1) return words.slice(0, 3).map((w) => w[0].toUpperCase()).join('');
+  return n.slice(0, 4);
 }
 
 export function Board({ data, mode = 'view', selected, mine, onCell, showPaid, keyboard = false }) {
@@ -201,7 +228,7 @@ export function Board({ data, mode = 'view', selected, mine, onCell, showPaid, k
         aria-label={sq ? `Square ${i}, ${sq.name}` : `Square ${i}, open`}
       >
         {w && <span className="wtag">{w.join('·')}</span>}
-        {sq ? <span className="nm">{shortName(sq.name)}</span> : <span className="plus">{isSel ? '✓' : pool.status === 'open' ? '+' : ''}</span>}
+        {sq ? <span className="nm"><span className="nm-full">{shortName(sq.name)}</span><span className="nm-tiny">{tinyName(sq.name)}</span></span> : <span className="plus">{isSel ? '✓' : pool.status === 'open' ? '+' : ''}</span>}
         {showPaid && sq && <span className={sq.paid ? 'paid' : 'unpaid'} />}
       </div>,
     );
@@ -262,9 +289,9 @@ export function Legend({ admin, player }) {
       {player && <span><i style={{ background: '#0f3323', borderColor: '#1f7a48' }} />Yours</span>}
       {player && <span><i style={{ background: 'var(--green)', borderColor: 'var(--green)' }} />Selected</span>}
       <span><i style={{ background: 'var(--gold)', borderColor: 'var(--gold)' }} />Winner</span>
-      <span><i style={{ outline: '2px dashed var(--gold)', outlineOffset: 1 }} />Current score</span>
-      {admin && <span><i style={{ background: 'var(--red)', borderRadius: '50%' }} />Unpaid</span>}
-      {admin && <span><i style={{ background: 'var(--green)', borderRadius: '50%' }} />Paid</span>}
+      <span><i style={{ border: '2px dashed var(--gold)', background: 'rgba(245, 179, 1, 0.12)' }} />Current score</span>
+      {admin && <span className="money"><i style={{ background: 'var(--red)', borderRadius: '50%' }} />Unpaid</span>}
+      {admin && <span className="money"><i style={{ background: 'var(--green)', borderRadius: '50%' }} />Paid</span>}
     </div>
   );
 }

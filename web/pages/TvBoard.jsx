@@ -31,12 +31,12 @@ export function TvBoardView({ data, qrSrc, boardUrl, demo = false }) {
           ))}
         </div>
         <div className="card stack" style={{ gap: 10 }}>
-          <div className="spread"><b>Payouts</b><span className="muted num">Pot {money(summary.pot)}</span></div>
+          <div className="spread"><b>Payouts</b><span className="muted num money">Pot {money(summary.pot)}</span></div>
           {summary.results.filter((r) => !r.merged).map((r) => (
             <div key={r.period} className="spread" style={{ fontSize: 18 }}>
               <span className="muted">{r.label}</span>
               <span>
-                {r.winner ? <b style={{ color: 'var(--gold)' }}>{r.winner.name || 'Unclaimed'}</b> : <span className="num">{r.pct ? money(r.amount) : '—'}</span>}
+                {r.winner ? <b style={{ color: 'var(--gold)' }}>{r.winner.name || 'Unclaimed'}</b> : <span className="num money">{r.pct ? money(r.amount) : '—'}</span>}
               </span>
             </div>
           ))}
@@ -46,7 +46,7 @@ export function TvBoardView({ data, qrSrc, boardUrl, demo = false }) {
             <b>{demo ? 'Scan to try the demo' : 'Scan to grab a square'}</b>
             <div className="qr" style={{ maxWidth: 200 }}><img src={qrSrc} alt="QR code for the board" /></div>
             <div className="small muted mono">{boardUrl.replace(/^https?:\/\//, '')}</div>
-            <div className="muted num">{100 - summary.claimed} squares left · {pool.priceCents ? money(pool.priceCents) : 'free'} each</div>
+            <div className="muted num">{100 - summary.claimed} squares left<span className="money"> · {pool.priceCents ? money(pool.priceCents) : 'free'} each</span></div>
           </div>
         )}
         {!demo && <div className="tiny dim tv-credit">Run your own board at gotsquares.com</div>}

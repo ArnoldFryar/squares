@@ -70,6 +70,9 @@ test('live scoring derives regulation from quarter totals for NFL and NBA', () =
   assert.deepEqual(nbaFinal.scores.q4, { home: 100, away: 100 });
   assert.deepEqual(nbaFinal.scores.final, { home: 116, away: 114 });
   assert.equal(parseGame('nba', { ...nba, home_q4: null }).scores.q4, undefined);
+  // The period shows once when both the status and the clock carry it.
+  assert.equal(parseGame('nba', { ...nba, status: '1st Qtr', period: 1, time: 'Q1 3:20' }).detail, 'Q1 3:20');
+  assert.equal(parseGame('nba', nba).detail, '1st OT 2:00');
 });
 
 test('college basketball keeps halftime and final while college football supports regulation scoring', () => {

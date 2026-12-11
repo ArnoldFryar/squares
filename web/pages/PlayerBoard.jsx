@@ -100,11 +100,11 @@ export default function PlayerBoard() {
               <h1>{pool.name}</h1>
             </div>
             <div className="row small muted">
-              <span><b className="num" style={{ color: 'var(--text)' }}>{pool.priceCents ? money(pool.priceCents) : 'Free'}</b> / square</span>
-              <span>·</span>
+              <span className="money"><b className="num" style={{ color: 'var(--text)' }}>{pool.priceCents ? money(pool.priceCents) : 'Free'}</b> / square</span>
+              <span className="money">·</span>
               <span><b className="num" style={{ color: 'var(--text)' }}>{summary.claimed}</b>/100 taken</span>
-              <span>·</span>
-              <span>Pot <b className="num" style={{ color: 'var(--text)' }}>{money(summary.pot)}</b></span>
+              <span className="money">·</span>
+              <span className="money">Pot <b className="num" style={{ color: 'var(--text)' }}>{money(summary.pot)}</b></span>
             </div>
           </div>
           <Matchup pool={pool} />
@@ -118,7 +118,7 @@ export default function PlayerBoard() {
 
         {myWins.length > 0 && (
           <div className="success">
-            🏆 You hit {myWins.map((r) => `${r.label} (${money(r.amount)})`).join(', ')}. See the commissioner to collect.
+            🏆 You hit {myWins.map((r) => r.label).join(', ')}<span className="money"> ({myWins.map((r) => money(r.amount)).join(', ')})</span>. See the commissioner to collect.
           </div>
         )}
 
@@ -149,7 +149,7 @@ export default function PlayerBoard() {
           <div className="card">
             <div className="card-title">
               <h2>Your squares</h2>
-              <span className="small muted num">{mySquares.length} · {money(mySquares.length * pool.priceCents)}</span>
+              <span className="small muted num">{mySquares.length}<span className="money"> · {money(mySquares.length * pool.priceCents)}</span></span>
             </div>
             <div className="row">
               {mySquares.map((c) => {
