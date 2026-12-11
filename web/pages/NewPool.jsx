@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, fmtTime, money } from '../lib.js';
 import { TopBar } from './Home.jsx';
-import { Spinner } from '../components.jsx';
+import { Spinner, shortTeamName } from '../components.jsx';
 import { PERIOD_LABELS, SCORING_FORMATS, STANDARD_PAYOUTS, OVERTIME_PAYOUTS, defaultPayouts, periodsFor } from '../../shared/scoring.js';
 
 const PRESETS = {
-  standard: { label: 'Standard 20/20/20/40', payouts: STANDARD_PAYOUTS },
+  standard: { label: '20/20/20/40', payouts: STANDARD_PAYOUTS },
   even: { label: 'Even 25 each', payouts: { q1: 25, q2: 25, q3: 25, final: 25 } },
   halfFinal: { label: 'Half & Final 50/50', payouts: { q1: 0, q2: 50, q3: 0, final: 50 } },
   final: { label: 'Final only', payouts: { q1: 0, q2: 0, q3: 0, final: 100 } },
@@ -50,8 +50,11 @@ function GameCard({ g, selected, onPick }) {
           <div key={i} className="tline">
             <span className="tdot" style={{ background: t.color || (i ? '#1d4ed8' : '#b91c1c') }} />
             <span className="tabbr">{t.abbr}</span>
-            <span className="tname">{t.name}</span>
-            {i === 1 && <span className="tiny dim">home</span>}
+            <span className="tname" title={t.name}>
+              <span className="full-name">{t.name}</span>
+              {shortTeamName(t.name) !== t.name && <span className="short-name">{shortTeamName(t.name)}</span>}
+            </span>
+            {i === 1 && <span className="tiny dim thome">home</span>}
           </div>
         ))}
       </div>
@@ -284,7 +287,7 @@ function PoolForm({ config, refresh, source }) {
                   </div>
                 </>
               )}
-              <div className="tiny dim">Scheduled games get live scoring, so winners fill in automatically as each quarter or half ends.</div>
+              <div className="tiny dim">Scheduled games get live scoring, so winners fill in automatically as each quarter or half ends. The home team is listed second.</div>
             </>
           ) : (
             <div className="stack">
@@ -302,29 +305,29 @@ function PoolForm({ config, refresh, source }) {
 
         <div className="card stack">
           <h2>2. Pool settings</h2>
-          <label className="field">Pool name<input value={form.name} onChange={(e) => set('name', e.target.value)} maxLength={80} placeholder="Super Bowl Squares at Arnold's" /></label>
+          <label className="field">Pool name<input value={form.name} onChange={(e) => set('name', e.target.value)} maxLength={80} placeholder="For example: Office Super Bowl Squares" /></label>
           <div className="grid2">
             <label className="field">Price per square ($)<input type="number" min="0" step="0.01" inputMode="decimal" value={form.price} onChange={(e) => set('price', e.target.value)} /></label>
             <label className="field">Max squares per player (blank = no limit)<input type="number" min="0" max="100" inputMode="numeric" value={form.maxPerPlayer} onChange={(e) => set('maxPerPlayer', e.target.value)} /></label>
           </div>
+          {halves ? (
+            <div className="small muted">College basketball plays two halves, so it pays out at halftime and the final.</div>
+          ) : (
+            <label className="field">
+              Scoring format
+              <select value={scoringFormat} onChange={(e) => changeFormat(e.target.value)}>
+                {Object.entries(SCORING_FORMATS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
+          )}
+          {scoringFormat === 'overtime' && (
+            <div className="small muted">Score regulation and the final separately when the game goes to overtime. In regulation games, the regulation share goes to the final winner.</div>
+          )}
           <div className="stack" style={{ gap: 8 }}>
             <div className="spread">
-              <span className="small muted" style={{ fontWeight: 600 }}>Payouts (% of pot)</span>
+              <span className="small muted" style={{ fontWeight: 600 }}>Payout split (% of pot)</span>
               <span className={`small num ${total > 100 ? '' : 'muted'}`} style={total > 100 ? { color: 'var(--red)' } : undefined}>Total {total}%</span>
             </div>
-            {halves ? (
-              <div className="small muted">College basketball plays two halves, so it pays out at halftime and the final.</div>
-            ) : (
-              <label className="field">
-                Scoring format
-                <select value={scoringFormat} onChange={(e) => changeFormat(e.target.value)}>
-                  {Object.entries(SCORING_FORMATS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                </select>
-              </label>
-            )}
-            {scoringFormat === 'overtime' && (
-              <div className="small muted">Score regulation and the final separately when the game goes to overtime. In regulation games, the regulation share goes to the final winner.</div>
-            )}
             <div className="seg">
               {Object.entries(presets).map(([k, p]) => (
                 <button type="button" key={k} className={JSON.stringify(p.payouts) === JSON.stringify(form.payouts) ? 'on' : ''} onClick={() => set('payouts', p.payouts)}>
@@ -357,14 +360,17 @@ function PoolForm({ config, refresh, source }) {
         </div>
 
         {err && <div className="error">{err}</div>}
-        {bill.enabled && !user.isOwner && (
-          <div className="small muted" style={{ textAlign: 'right' }}>
-            {user.freeBoardsLeft > 0
-              ? 'This board uses your free credit.'
-              : `After you create it, activate this board for ${money(bill.priceCents)} so players can claim squares.`}
+        <div className="create-bar">
+          <div className="create-bar-info">
+            <div className="small" style={{ fontWeight: 700 }}>{form.name || autoName(game) || 'New pool'}</div>
+            {bill.enabled && !user.isOwner && (
+              <div className="tiny muted">
+                {user.freeBoardsLeft > 0
+                  ? 'Uses your free board'
+                  : `Activate for ${money(bill.priceCents)} after you create it`}
+              </div>
+            )}
           </div>
-        )}
-        <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button className="btn primary" disabled={busy}>{busy ? 'Creating…' : 'Create pool'}</button>
         </div>
       </form>
