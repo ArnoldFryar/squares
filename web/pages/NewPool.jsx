@@ -109,6 +109,7 @@ function PoolForm({ config, refresh, source }) {
     payouts: source?.payouts || defaultPayouts(source?.league, scoringFormat),
     paymentInfo: source?.paymentInfo || '',
     notes: source?.notes || '',
+    autoDraw: source ? !!source.autoDraw : true,
     homeName: '', homeAbbr: '', awayName: '', awayAbbr: '', gameTime: '',
   });
   const [err, setErr] = useState('');
@@ -189,6 +190,7 @@ function PoolForm({ config, refresh, source }) {
         payouts: form.payouts,
         paymentInfo: form.paymentInfo,
         notes: form.notes,
+        autoDraw: form.autoDraw,
         ...(manual
           ? {
               home: { name: form.homeName, abbr: form.homeAbbr || form.homeName.slice(0, 3) },
@@ -310,6 +312,10 @@ function PoolForm({ config, refresh, source }) {
             <label className="field">Price per square ($)<input type="number" min="0" step="0.01" inputMode="decimal" value={form.price} onChange={(e) => set('price', e.target.value)} /></label>
             <label className="field">Max squares per player (blank = no limit)<input type="number" min="0" max="100" inputMode="numeric" value={form.maxPerPlayer} onChange={(e) => set('maxPerPlayer', e.target.value)} /></label>
           </div>
+          <label className="check">
+            <input type="checkbox" checked={form.autoDraw} onChange={(e) => set('autoDraw', e.target.checked)} />
+            Draw the numbers automatically when all 100 squares are claimed
+          </label>
           {halves ? (
             <div className="small muted">College basketball plays two halves, so it pays out at halftime and the final.</div>
           ) : (

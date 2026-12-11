@@ -15,6 +15,8 @@ The app never handles money. Payments happen offline; the commissioner marks squ
 - **No-account player flow**: open the link or scan the QR code, tap squares, type a name. Players can release their own unpaid squares while the board is open.
 - **Payment tracking**: paid/unpaid per square or per player, with pot, collected and outstanding totals.
 - **Verifiable draw**: numbers come from a deterministic shuffle of a random seed that is shown to everyone after the draw.
+- **Auto-draw**: an optional per-board setting that draws the numbers the moment the 100th square is claimed.
+- **Email alerts** (with `RESEND_API_KEY`): a player who left an email address gets one email when their square wins a period, and the commissioner gets one reminder about 3 hours before kickoff if the board still has open squares. Winner emails can be turned off per board.
 - **Live updates** over server-sent events, so every phone and TV updates within a second.
 - **TV mode** (`/p/<slug>/tv`) for a big screen at the party, plus a printable board.
 - **Activity log** of every claim, payment change, draw and score.
@@ -52,9 +54,14 @@ For frontend development, run `npm start` in one terminal and `npm run dev` in a
 | `SESSION_SECRET` | Secret for signing login cookies. Set it, or everyone is logged out on each restart. |
 | `STRIPE_SECRET_KEY` | Enables per-board billing via Stripe Checkout. Use an `sk_test_` key to try it safely. |
 | `STRIPE_WEBHOOK_SECRET` | Optional. Verifies Stripe webhooks at `/api/stripe/webhook` as a backup to the return-page check. |
-| `RESEND_API_KEY` | Optional. Turns on self-serve password reset emails through [Resend](https://resend.com). Without it, the forgot-password page asks people to email you, and the owner panel makes reset links. |
+| `RESEND_API_KEY` | Optional. Turns on winner and reminder emails and self-serve password reset emails through [Resend](https://resend.com). Without it, the forgot-password page asks people to email you, and the owner panel makes reset links. |
+| `EMAIL_REPLY_TO` | Optional. Address that receives replies to app emails, since the sender address has no inbox. |
 | `EMAIL_FROM` | Sender for those emails, on a domain verified in Resend (default `GotSquares <hello@gotsquares.com>`). |
-| `SITE_URL` | Base URL used in reset links (default `https://www.gotsquares.com`). |
+| `SITE_URL` | Base URL used in reset links and alert emails (default `https://www.gotsquares.com`). |
+| `EMAIL_JOB_MS` | How often the email alert job runs, in ms (default 60000). |
+| `WINNER_EMAIL_DELAY_MS` | How long a score must stay unchanged before the winner is emailed, so quick corrections don't email the wrong player (default 120000). |
+| `REMINDER_LEAD_MS` | How long before kickoff the open-squares reminder goes out (default 10800000, 3 hours). |
+| `REMINDER_MIN_AGE_MS` | Boards newer than this get no reminder (default 3600000, 1 hour). |
 | `BOARD_PRICE_CENTS` | Price per board in cents (default 500). |
 | `FREE_BOARDS` | Free boards per commissioner account (default 1). |
 | `DATABASE_URL` | Postgres connection string. If unset, uses PGlite in `DATA_DIR`. |

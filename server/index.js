@@ -13,6 +13,7 @@ import { LEAGUES, listGames, fetchEvent, hasScoresKey } from './scores.js';
 import { newDraw, computeResults, slugify, playerKey, hashToken } from './logic.js';
 import { SCORING_FORMATS, defaultPayouts, periodsFor } from '../shared/scoring.js';
 import { captureSignupSource, clearSignupSource, readSignupSource } from './signup-source.js';
+import { runEmailJobs } from './alerts.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -52,6 +53,31 @@ async function audit(q, poolId, actor, action, detail = null) {
   ]);
 }
 
+// Writes a fresh random draw and locks an open board. The drawn_at check makes it safe to call twice.
+async function applyDraw(q, poolId, actor) {
+  const d = newDraw();
+  const { rows } = await q.query(
+    `UPDATE pools SET row_digits=$2::jsonb, col_digits=$3::jsonb, draw_seed=$4, drawn_at=now(),
+       status = CASE WHEN status='open' THEN 'locked' ELSE status END WHERE id=$1 AND drawn_at IS NULL RETURNING id`,
+    [poolId, JSON.stringify(d.rows), JSON.stringify(d.cols), d.seed],
+  );
+  if (!rows.length) return false;
+  await audit(q, poolId, actor, 'draw_numbers', { rows: d.rows, cols: d.cols, seed: d.seed });
+  return true;
+}
+
+// Boards with auto-draw on draw their numbers the moment the 100th square is claimed.
+async function autoDrawIfFull(q, poolId) {
+  const { rows } = await q.query(
+    `SELECT p.auto_draw, p.activated, p.drawn_at, (SELECT COUNT(*)::int FROM squares s WHERE s.pool_id = p.id) AS claimed
+     FROM pools p WHERE p.id = $1`,
+    [poolId],
+  );
+  const p = rows[0];
+  if (!p || !p.auto_draw || !p.activated || p.drawn_at || p.claimed < 100) return false;
+  return applyDraw(q, poolId, 'auto draw');
+}
+
 async function getPool(slug) {
   const { rows } = await query('SELECT * FROM pools WHERE slug = $1', [slug]);
   return rows[0] || null;
@@ -89,6 +115,8 @@ async function loadPoolBundle(pool, { admin = false } = {}) {
       createdAt: pool.created_at,
       activated: pool.activated,
       activation: pool.activation,
+      autoDraw: pool.auto_draw,
+      ...(admin ? { emailWinners: pool.email_winners } : {}),
     },
     squares: squares.map((s) =>
       admin
@@ -122,6 +150,7 @@ app.get('/api/config', async (req, res) => {
     leagues: Object.entries(LEAGUES).map(([id, l]) => ({ id, label: l.label, periods: l.periods })),
     liveScores: hasScoresKey(),
     emailReset: emailEnabled(),
+    emailAlerts: emailEnabled(),
     billing: { enabled: billing.enabled, priceCents: billing.priceCents, freeBoards: billing.freeBoards, testMode: billing.testMode },
     user: u ? { id: u.id, email: u.email, name: u.name, isOwner: u.is_owner, freeBoardsLeft: u.is_owner ? null : await freeBoardsLeft(u.id) } : null,
   });
@@ -204,6 +233,7 @@ app.post('/api/pools/:slug/claim', async (req, res) => {
         out.push({ idx, token });
       }
       await audit(q, pool.id, name, 'claim', { squares: indices });
+      await autoDrawIfFull(q, pool.id);
       return out;
     });
     notify(req.params.slug);
@@ -437,8 +467,8 @@ app.post('/api/admin/pools', async (req, res) => {
     const { rows } = await q.query(
       `INSERT INTO pools (slug, name, league, espn_event_id, game_time, home_team, home_abbr, home_color,
          away_team, away_abbr, away_color, price_cents, max_per_player, payouts, notes, payment_info,
-         owner_id, activated, activation, scoring_format)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19,$20) RETURNING id`,
+         owner_id, activated, activation, scoring_format, auto_draw)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb,$15,$16,$17,$18,$19,$20,$21) RETURNING id`,
       [
         slug, name, league, b.espnEventId ? String(b.espnEventId).slice(0, 20) : null,
         gameDate?.toISOString() ?? null,
@@ -446,7 +476,7 @@ app.post('/api/admin/pools', async (req, res) => {
         cleanText(away.name), cleanText(away.abbr || away.name, 5).toUpperCase(), color(away.color),
         Math.max(0, Math.round(Number(b.priceCents) || 0)), Math.max(0, Math.min(100, parseInt(b.maxPerPlayer, 10) || 0)),
         JSON.stringify(payouts), cleanText(b.notes, 1000), cleanText(b.paymentInfo, 500),
-        req.user.id, act.activated, act.activation, format,
+        req.user.id, act.activated, act.activation, format, b.autoDraw === true,
       ],
     );
     await audit(q, rows[0].id, 'commissioner', 'create_pool', { name });
@@ -505,7 +535,8 @@ app.patch('/api/admin/pools/:slug', async (req, res) => {
   const payouts = readPayouts(b, pool.league, pool.scoring_format, pool.payouts);
   if (Object.values(payouts).reduce((total, pct) => total + pct, 0) > 100) return bad(res, 'Payouts add up to more than 100%');
   await query(
-    `UPDATE pools SET name=$2, price_cents=$3, max_per_player=$4, payouts=$5::jsonb, notes=$6, payment_info=$7 WHERE id=$1`,
+    `UPDATE pools SET name=$2, price_cents=$3, max_per_player=$4, payouts=$5::jsonb, notes=$6, payment_info=$7,
+       auto_draw=$8, email_winners=$9 WHERE id=$1`,
     [
       pool.id,
       cleanText(b.name ?? pool.name, 80) || pool.name,
@@ -514,9 +545,13 @@ app.patch('/api/admin/pools/:slug', async (req, res) => {
       JSON.stringify(payouts),
       b.notes != null ? cleanText(b.notes, 1000) : pool.notes,
       b.paymentInfo != null ? cleanText(b.paymentInfo, 500) : pool.payment_info,
+      typeof b.autoDraw === 'boolean' ? b.autoDraw : pool.auto_draw,
+      typeof b.emailWinners === 'boolean' ? b.emailWinners : pool.email_winners,
     ],
   );
   await audit({ query }, pool.id, 'commissioner', 'update_settings', null);
+  // Turning auto-draw on for a board that is already full draws right away.
+  await autoDrawIfFull({ query }, pool.id);
   notify(pool.slug);
   res.json({ ok: true });
 });
@@ -572,6 +607,7 @@ app.post('/api/admin/pools/:slug/squares/bulk', async (req, res) => {
         throw Object.assign(new Error('A square in your preview was just claimed. Review the open squares and preview again.'), { status: 409 });
       }
       await audit(q, pool.id, 'commissioner', 'assign_bulk', { squares: indices });
+      await autoDrawIfFull(q, pool.id);
     });
   } catch (err) {
     if (err.status) return bad(res, err.message, err.status);
@@ -599,6 +635,7 @@ app.put('/api/admin/pools/:slug/squares/:idx', async (req, res) => {
   await audit({ query }, pool.id, 'commissioner', rows.length ? 'reassign_square' : 'assign_square', {
     square: idx, to: name, from: rows[0]?.player_name || null,
   });
+  if (!rows.length) await autoDrawIfFull({ query }, pool.id);
   notify(pool.slug);
   res.json({ ok: true });
 });
@@ -654,14 +691,7 @@ app.post('/api/admin/pools/:slug/status', async (req, res) => {
 app.post('/api/admin/pools/:slug/draw', async (req, res) => {
   const pool = await adminPool(req, res);
   if (!pool) return;
-  if (pool.drawn_at) return bad(res, 'Numbers are already drawn');
-  const d = newDraw();
-  await query(
-    `UPDATE pools SET row_digits=$2::jsonb, col_digits=$3::jsonb, draw_seed=$4, drawn_at=now(),
-       status = CASE WHEN status='open' THEN 'locked' ELSE status END WHERE id=$1`,
-    [pool.id, JSON.stringify(d.rows), JSON.stringify(d.cols), d.seed],
-  );
-  await audit({ query }, pool.id, 'commissioner', 'draw_numbers', { rows: d.rows, cols: d.cols, seed: d.seed });
+  if (pool.drawn_at || !(await applyDraw({ query }, pool.id, 'commissioner'))) return bad(res, 'Numbers are already drawn');
   notify(pool.slug);
   res.json({ ok: true });
 });
@@ -894,4 +924,5 @@ initDb().then((kind) => {
   app.listen(port, () => console.log(`[squares] listening on :${port} (${kind})`));
   setInterval(pollLive, Number(process.env.POLL_MS || 30000));
   pollLive();
+  setInterval(() => runEmailJobs({ audit, notify }), Number(process.env.EMAIL_JOB_MS || 60000));
 });
