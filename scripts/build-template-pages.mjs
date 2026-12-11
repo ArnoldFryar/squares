@@ -103,6 +103,8 @@ function page({ file, title, description, h1, body, extraHead = '', script = '' 
   <meta name="twitter:image" content="${SITE}/og.png" />
   ${extraHead}
   <style>${STYLE}</style>
+<!-- Cloudflare Web Analytics: cookieless visit counts -->
+<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "a188917305ab469bb81ff0795173d0d7"}'></script>
 </head>
 <body>
   <div class="wrap">
