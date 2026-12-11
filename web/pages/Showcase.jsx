@@ -7,7 +7,8 @@ import { TopBar } from './Home.jsx';
 // A full board that replays a finished game on a loop-free timeline, for screen recordings and
 // screenshots. Money is always hidden here. /showcase uses made-up teams; /showcase?teams=real
 // uses the Dec 10, 2026 Pacers @ Wizards game the numbers and scores come from.
-// ?speed=2 plays twice as fast; ?start=3 waits 3 seconds before tip-off (default 1.5).
+// ?speed=2 plays twice as fast; ?start=3 waits 3 seconds before tip-off (default 1.5); ?film=1 is for
+// frame-by-frame recording scripts.
 
 const COLS = [1, 4, 0, 8, 6, 3, 5, 2, 9, 7]; // away team, across the top
 const ROWS = [6, 0, 7, 3, 5, 2, 4, 9, 8, 1]; // home team, down the side
@@ -103,17 +104,27 @@ export default function Showcase() {
     return () => { if (!had) root.classList.remove('record-mode'); };
   }, []);
 
+  // ?film=1 holds the clock still and lets a recording script set it, one frame at a time.
+  const film = params.get('film') === '1';
   useEffect(() => {
-    const begin = performance.now();
+    if (!film) return undefined;
+    window.__showcaseSeek = (seconds) => setT(seconds);
+    return () => { delete window.__showcaseSeek; };
+  }, [film]);
+
+  useEffect(() => {
+    if (film) return undefined;
+    let begin = null;
     const end = STOPS[STOPS.length - 1].at;
     const tick = (now) => {
+      if (begin === null) begin = now;
       const next = ((now - begin) / 1000) * speed - startDelay;
       setT(next);
       if (next < end) frame.current = requestAnimationFrame(tick);
     };
     frame.current = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame.current);
-  }, [run, speed, startDelay]);
+  }, [run, speed, startDelay, film]);
 
   const data = snapshot(t, teams);
   const { pool, summary } = data;
