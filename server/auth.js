@@ -103,3 +103,24 @@ export function rateLimit(req, key, max, windowMs) {
   buckets.set(id, b);
   return b.n <= max;
 }
+
+// ---- password reset links ----
+// Stateless and single use: the token is signed and tied to the user's pw_version, which goes up
+// when the password changes, so a used or older link stops working.
+const RESET_TTL_MS = 60 * 60 * 1000;
+
+export function makeResetToken(user, now = Date.now()) {
+  const payload = Buffer.from(JSON.stringify({ uid: user.id, v: user.pw_version, exp: now + RESET_TTL_MS })).toString('base64url');
+  return `${payload}.${sign(`reset:${payload}`)}`;
+}
+
+export function readResetToken(token, now = Date.now()) {
+  const [payload, sig] = String(token || '').split('.');
+  if (!payload || !sig || !safeEqual(sign(`reset:${payload}`), sig)) return null;
+  try {
+    const t = JSON.parse(Buffer.from(payload, 'base64url').toString());
+    return now < t.exp ? t : null;
+  } catch {
+    return null;
+  }
+}

@@ -3,9 +3,11 @@ import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { pathToFileURL } from 'node:url';
 import QRCode from 'qrcode';
 import { initDb, query, tx } from './db.js';
-import { loadUser, requireUser, requireOwner, setSession, clearSession, hashPassword, verifyPassword, normEmail, validEmail, isOwnerEmail, rateLimit } from './auth.js';
+import { loadUser, requireUser, requireOwner, setSession, clearSession, hashPassword, verifyPassword, normEmail, validEmail, isOwnerEmail, rateLimit, makeResetToken, readResetToken } from './auth.js';
+import { emailEnabled, sendEmail } from './email.js';
 import { billing, freeBoardsLeft, activationForNewPool, createCheckout, confirmSession, settleSession, parseWebhook } from './billing.js';
 import { LEAGUES, listGames, fetchEvent, hasScoresKey } from './scores.js';
 import { newDraw, computeResults, slugify, playerKey, hashToken } from './logic.js';
@@ -119,6 +121,7 @@ app.get('/api/config', async (req, res) => {
   res.json({
     leagues: Object.entries(LEAGUES).map(([id, l]) => ({ id, label: l.label, periods: l.periods })),
     liveScores: hasScoresKey(),
+    emailReset: emailEnabled(),
     billing: { enabled: billing.enabled, priceCents: billing.priceCents, freeBoards: billing.freeBoards, testMode: billing.testMode },
     user: u ? { id: u.id, email: u.email, name: u.name, isOwner: u.is_owner, freeBoardsLeft: u.is_owner ? null : await freeBoardsLeft(u.id) } : null,
   });
@@ -286,6 +289,44 @@ app.post('/api/auth/password', requireUser, async (req, res) => {
   res.json({ ok: true });
 });
 
+const SITE_URL = (process.env.SITE_URL || 'https://www.gotsquares.com').replace(/\/$/, '');
+const resetLink = (user) => `${SITE_URL}/reset?token=${makeResetToken(user)}`;
+
+// Always answers the same way whether or not the account exists, so emails can't be probed.
+app.post('/api/auth/forgot', async (req, res) => {
+  if (!emailEnabled()) return bad(res, 'Email resets are not available yet. Contact us and we will reset it for you.', 503);
+  if (!rateLimit(req, 'forgot', 5, 60 * 60 * 1000)) return bad(res, 'Too many reset requests. Try again later.', 429);
+  const email = normEmail(req.body?.email);
+  if (!validEmail(email)) return bad(res, 'Enter a valid email');
+  const { rows } = await query('SELECT id, email, pw_version FROM users WHERE email = $1', [email]);
+  if (rows[0]) {
+    const link = resetLink(rows[0]);
+    await sendEmail({
+      to: rows[0].email,
+      subject: 'Reset your GotSquares password',
+      text: `Someone asked to reset the password for your GotSquares account.\n\nReset it here (the link works for 1 hour):\n${link}\n\nIf this wasn't you, ignore this email. Your password stays the same.`,
+      html: `<p>Someone asked to reset the password for your GotSquares account.</p><p><a href="${link}">Reset your password</a> (the link works for 1 hour).</p><p>If this wasn't you, ignore this email. Your password stays the same.</p>`,
+    }).catch((err) => console.warn('[forgot]', err.message));
+  }
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/reset', async (req, res) => {
+  if (!rateLimit(req, 'reset', 10, 15 * 60 * 1000)) return bad(res, 'Too many attempts. Try again in a few minutes.', 429);
+  const t = readResetToken(req.body?.token);
+  const password = String(req.body?.password || '');
+  if (!t) return bad(res, 'This reset link is invalid or has expired. Ask for a new one.', 400);
+  if (password.length < 8) return bad(res, 'Password must be at least 8 characters');
+  if (password.length > 200) return bad(res, 'Password is too long');
+  const { rows } = await query(
+    'UPDATE users SET password_hash = $3, pw_version = pw_version + 1 WHERE id = $1 AND pw_version = $2 RETURNING *',
+    [t.uid, t.v, hashPassword(password)],
+  );
+  if (!rows.length) return bad(res, 'This reset link has already been used. Ask for a new one.', 400);
+  await afterLogin(req, res, rows[0]);
+  res.json({ ok: true });
+});
+
 app.patch('/api/auth/profile', requireUser, async (req, res) => {
   await query('UPDATE users SET name = $2 WHERE id = $1', [req.user.id, cleanText(req.body?.name, 60)]);
   res.json({ ok: true });
@@ -320,6 +361,12 @@ app.post('/api/owner/users/:id/reset-password', requireUser, requireOwner, async
   );
   if (!rows.length) return bad(res, 'User not found', 404);
   res.json({ email: rows[0].email, tempPassword: temp });
+});
+
+app.post('/api/owner/users/:id/reset-link', requireUser, requireOwner, async (req, res) => {
+  const { rows } = await query('SELECT id, email, pw_version FROM users WHERE id = $1', [Number(req.params.id)]);
+  if (!rows.length) return bad(res, 'User not found', 404);
+  res.json({ email: rows[0].email, link: resetLink(rows[0]) });
 });
 
 app.use('/api/admin', requireUser);
@@ -762,8 +809,19 @@ if (fs.existsSync(dist)) {
     '/how-to-play-football-squares.html',
   ];
   app.get(['/', '/index.html', ...TEMPLATE_PAGES, '/signup', '/demo'], captureSignupSource);
-  app.get(['/', '/index.html'], (_req, res) => {
-    res.links({ canonical: 'https://www.gotsquares.com/' }).type('html').send(shell);
+  // Logged-out visitors get the homepage already rendered into the HTML (see web/ssr-landing.jsx).
+  let landingHtml = shell;
+  const ssrEntry = path.resolve('dist-ssr', 'ssr-landing.js');
+  if (fs.existsSync(ssrEntry)) {
+    import(pathToFileURL(ssrEntry).href)
+      .then(({ renderLanding }) => {
+        const body = renderLanding({ billing: { enabled: billing.enabled, priceCents: billing.priceCents, freeBoards: billing.freeBoards }, user: null });
+        landingHtml = shell.replace('<div id="root"></div>', () => `<div id="root">${body}</div>`);
+      })
+      .catch((err) => console.warn('[ssr] landing render failed, serving the plain shell:', err.message));
+  }
+  app.get(['/', '/index.html'], (req, res) => {
+    res.links({ canonical: 'https://www.gotsquares.com/' }).type('html').send(req.user ? shell : landingHtml);
   });
   app.use(express.static(dist, { index: false, maxAge: '1h' }));
   const esc = (v) => String(v).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

@@ -1,4 +1,4 @@
-import { StrictMode, useCallback, useEffect, useState } from 'react';
+import { StrictMode, useCallback, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import './styles.css';
@@ -7,7 +7,7 @@ import { Spinner } from './components.jsx';
 import Home from './pages/Home.jsx';
 import Landing from './pages/Landing.jsx';
 import DemoBoard from './pages/DemoBoard.jsx';
-import { AuthForm } from './pages/Auth.jsx';
+import { AuthForm, ForgotPassword, ResetPassword } from './pages/Auth.jsx';
 import Account from './pages/Account.jsx';
 import Owner from './pages/Owner.jsx';
 import NewPool from './pages/NewPool.jsx';
@@ -16,15 +16,11 @@ import PlayerBoard from './pages/PlayerBoard.jsx';
 import TvBoard from './pages/TvBoard.jsx';
 import Legal from './pages/Legal.jsx';
 
-function App() {
-  const [config, setConfig] = useState(null);
-  const refresh = useCallback(
-    () => api('/api/config').then(setConfig).catch(() => setConfig({ leagues: [], billing: {}, user: null })),
-    [],
-  );
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
+const loadConfig = () => api('/api/config').catch(() => ({ leagues: [], billing: {}, user: null }));
+
+function App({ initialConfig }) {
+  const [config, setConfig] = useState(initialConfig);
+  const refresh = useCallback(() => loadConfig().then(setConfig), []);
 
   if (!config) return <Spinner />;
   const user = config.user;
@@ -37,6 +33,8 @@ function App() {
       <Route path="/demo" element={<DemoBoard config={config} />} />
       <Route path="/login" element={guest(<AuthForm mode="login" onDone={refresh} />)} />
       <Route path="/signup" element={guest(<AuthForm mode="signup" onDone={refresh} />)} />
+      <Route path="/forgot" element={guest(<ForgotPassword config={config} />)} />
+      <Route path="/reset" element={<ResetPassword onDone={refresh} />} />
       <Route path="/account" element={authed(<Account config={config} refresh={refresh} />)} />
       <Route path="/owner" element={authed(user?.isOwner ? <Owner /> : <Navigate to="/" replace />)} />
       <Route path="/admin/new" element={authed(<NewPool config={config} refresh={refresh} />)} />
@@ -53,10 +51,14 @@ function App() {
 
 initRecordMode();
 
-createRoot(document.getElementById('root')).render(
-  <StrictMode>
-    <BrowserRouter>
-      <App />
-    </BrowserRouter>
-  </StrictMode>,
-);
+// Load the config before mounting: the homepage arrives server-rendered, and mounting first would
+// swap it for a spinner.
+loadConfig().then((initialConfig) => {
+  createRoot(document.getElementById('root')).render(
+    <StrictMode>
+      <BrowserRouter>
+        <App initialConfig={initialConfig} />
+      </BrowserRouter>
+    </StrictMode>,
+  );
+});

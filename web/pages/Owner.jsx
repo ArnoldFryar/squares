@@ -14,9 +14,8 @@ export default function Owner() {
     load();
   }, []);
   const doReset = async (u) => {
-    if (!window.confirm(`Reset the password for ${u.email}? They'll be logged out everywhere.`)) return;
     try {
-      setReset(await api(`/api/owner/users/${u.id}/reset-password`, { method: 'POST' }));
+      setReset(await api(`/api/owner/users/${u.id}/reset-link`, { method: 'POST' }));
     } catch (e) {
       setErr(e.message);
     }
@@ -66,7 +65,7 @@ export default function Owner() {
                         <td className="small muted">{u.last_login_at ? fmtTime(u.last_login_at) : '—'}</td>
                         <td className="num">{u.boards}</td>
                         <td className="num">{money(u.paid_cents)}</td>
-                        <td style={{ textAlign: 'right' }}>{!u.is_owner && <button className="btn sm" onClick={() => doReset(u)}>Reset password</button>}</td>
+                        <td style={{ textAlign: 'right' }}>{!u.is_owner && <button className="btn sm" onClick={() => doReset(u)}>Reset link</button>}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -101,10 +100,11 @@ export default function Owner() {
       </div>
       {reset && (
         <Modal onClose={() => setReset(null)}>
-          <h2>Temporary password</h2>
-          <p className="muted" style={{ margin: 0 }}>Send this to {reset.email}. They should change it from their Account page after logging in.</p>
-          <code style={{ fontSize: 18, padding: 12, background: 'var(--bg)', borderRadius: 10, textAlign: 'center' }}>{reset.tempPassword}</code>
-          <button className="btn primary block" onClick={() => setReset(null)}>Done</button>
+          <h2>Password reset link</h2>
+          <p className="muted" style={{ margin: 0 }}>Send this to {reset.email}. It works once, for 1 hour, and their current password keeps working until they use it.</p>
+          <code style={{ fontSize: 13, padding: 12, background: 'var(--bg)', borderRadius: 10, wordBreak: 'break-all' }}>{reset.link}</code>
+          <button className="btn primary block" onClick={() => navigator.clipboard?.writeText(reset.link).then(() => setReset(null), () => {})}>Copy link</button>
+          <button className="btn ghost block" onClick={() => setReset(null)}>Close</button>
         </Modal>
       )}
     </>

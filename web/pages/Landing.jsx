@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { money } from '../lib.js';
 import { TopBar } from './Home.jsx';
@@ -12,9 +13,13 @@ const FEATURES = [
   ['🧾', 'Full activity log', 'Every claim, payment, draw and score is recorded with a timestamp.'],
 ];
 
+const STEPS = [
+  ['Create a board', 'Pick the game, set a price per square and choose how payouts split.'],
+  ['Share one link', 'Drop it in the group chat. Players grab squares on their phones, no app or account.'],
+  ['Live scores pick the winners', 'The numbers get drawn, and each quarter\'s winner lights up as the game plays.'],
+];
+
 // A small live-looking board for the hero, drawn in CSS so it stays sharp and loads instantly.
-const HERO_COLS = [7, 3, 0, 4, 1];
-const HERO_ROWS = [4, 8, 7, 1, 0];
 const HERO_NAMES = [
   ['Mike', 'Jess', '', 'Tony', 'Dana'],
   ['', 'Ray', 'Jess', 'Kelly', 'Sam'],
@@ -22,28 +27,47 @@ const HERO_NAMES = [
   ['Priya', '', 'Ava', 'Mike', 'Jess'],
   ['', 'Tony', 'Dana', '', 'Ray'],
 ];
-const HERO_WIN = [2, 3];
+const HERO_GAMES = {
+  football: {
+    label: 'Football', period: 'End of Q3', away: ['Chicago', 14], home: ['Detroit', 17],
+    cols: [7, 3, 0, 4, 1], rows: [4, 8, 7, 1, 0], win: [2, 3], winner: 'Jess', periodShort: 'Q3',
+  },
+  basketball: {
+    label: 'Basketball', period: 'Halftime', away: ['Boston', 58], home: ['Miami', 51],
+    cols: [2, 8, 5, 0, 6], rows: [3, 1, 9, 4, 7], win: [1, 1], winner: 'Ray', periodShort: 'Halftime',
+  },
+};
 
 function HeroBoard() {
+  const [sport, setSport] = useState('football');
+  const g = HERO_GAMES[sport];
+  const awayDigit = g.away[1] % 10;
+  const homeDigit = g.home[1] % 10;
   return (
-    <figure className="hero-board" role="img" aria-label="A GotSquares board on a phone, with live scores and the winning square highlighted">
+    <div className="hero-board-wrap">
+      <div className="seg" role="tablist" aria-label="Example board">
+        {Object.entries(HERO_GAMES).map(([key, v]) => (
+          <button key={key} type="button" role="tab" aria-selected={sport === key} className={sport === key ? 'active' : ''} onClick={() => setSport(key)}>{v.label}</button>
+        ))}
+      </div>
+    <figure className="hero-board" role="img" aria-label={`A GotSquares ${g.label.toLowerCase()} board on a phone, with live scores and the winning square highlighted`}>
       <div className="hb-head">
         <span className="pill red"><span className="dot-live" />Live</span>
-        <span className="small muted">End of Q3</span>
+        <span className="small muted">{g.period}</span>
       </div>
       <div className="hb-score">
-        <span><b>Chicago</b> <span className="num">14</span></span>
+        <span><b>{g.away[0]}</b> <span className="num">{g.away[1]}</span></span>
         <span className="dim">@</span>
-        <span><span className="num">17</span> <b>Detroit</b></span>
+        <span><span className="num">{g.home[1]}</span> <b>{g.home[0]}</b></span>
       </div>
       <div className="hb-grid">
         <div className="hb-corner" />
-        {HERO_COLS.map((d) => <div key={`c${d}`} className={`hb-digit${d === 4 ? ' hit' : ''}`}>{d}</div>)}
-        {HERO_ROWS.map((rd, r) => (
+        {g.cols.map((d) => <div key={`c${d}`} className={`hb-digit${d === awayDigit ? ' hit' : ''}`}>{d}</div>)}
+        {g.rows.map((rd, r) => (
           <div key={`r${rd}`} className="hb-row">
-            <div className={`hb-digit${rd === 7 ? ' hit' : ''}`}>{rd}</div>
+            <div className={`hb-digit${rd === homeDigit ? ' hit' : ''}`}>{rd}</div>
             {HERO_NAMES[r].map((n, c) => {
-              const win = r === HERO_WIN[0] && c === HERO_WIN[1];
+              const win = r === g.win[0] && c === g.win[1];
               const you = n === 'You';
               return <div key={c} className={`hb-cell${n ? '' : ' open'}${win ? ' win' : ''}${you ? ' you' : ''}`}>{n}</div>;
             })}
@@ -51,10 +75,12 @@ function HeroBoard() {
         ))}
       </div>
       <div className="hb-foot">
-        <span className="small muted">Q3 winner</span>
-        <b style={{ color: 'var(--gold)' }}>Jess · Chicago 4, Detroit 7</b>
+        <span className="small muted">{g.periodShort} winner</span>
+        <b style={{ color: 'var(--gold)' }}>{g.winner} · {g.away[0]} {awayDigit}, {g.home[0]} {homeDigit}</b>
       </div>
     </figure>
+      <img className="hero-squarey" src="/squarey.png" alt="" width="257" height="260" />
+    </div>
   );
 }
 
@@ -76,7 +102,7 @@ export default function Landing({ config }) {
           <span className="pill green">Got squares?</span>
           <h1 className="hero-title">Run your football or basketball squares pool from one link.</h1>
           <p className="hero-sub muted">
-            Players pick squares on their phones, you mark who paid, and live scores fill in the winners for NFL, NBA and college games. Guests can verify the number draw. You handle entry fees and payouts offline.
+            Players pick squares on their phones. Live scores fill in the winners for NFL, NBA and college games.
           </p>
           <div className="row" style={{ justifyContent: 'center' }}>
             <Link className="btn primary" to="/signup">Create your first board free</Link>
@@ -84,6 +110,19 @@ export default function Landing({ config }) {
           </div>
           <HeroBoard />
           <p className="small muted">Prefer paper? <a href="/football-squares-printable.html">Free printable templates</a> (100, 50 and 25 squares, basketball, numbers drawn) · <a href="/how-to-play-football-squares.html">How to play squares</a></p>
+        </section>
+
+        <section className="steps" aria-labelledby="how-it-works">
+          <h2 id="how-it-works" className="section-title">How it works</h2>
+          <ol className="steps-list">
+            {STEPS.map(([title, body], i) => (
+              <li key={title} className="card">
+                <span className="step-num">{i + 1}</span>
+                <h3 style={{ margin: '10px 0 6px' }}>{title}</h3>
+                <div className="small muted">{body}</div>
+              </li>
+            ))}
+          </ol>
         </section>
 
         <section className="features">

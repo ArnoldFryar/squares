@@ -4,7 +4,7 @@
   "description": "Self-hosted football squares pool manager",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && vite build --ssr ssr-landing.jsx",
     "start": "node server/index.js"
   },
   "dependencies": {

@@ -259,3 +259,16 @@ test('commissioner APIs keep bulk assignments atomic and reuse normal activation
   entries = (await liveOvertime.load()).body.summary.results;
   assert.deepEqual(entries[4].score, { home: 25, away: 17, source: 'manual' });
 });
+
+test('password reset links are signed, expire and tie to the password version', async () => {
+  const { makeResetToken, readResetToken } = await import('../server/auth.js');
+  const now = Date.now();
+  const token = makeResetToken({ id: 7, pw_version: 3 }, now);
+  assert.deepEqual(
+    (({ uid, v }) => ({ uid, v }))(readResetToken(token, now + 1000)),
+    { uid: 7, v: 3 },
+  );
+  assert.equal(readResetToken(token, now + 61 * 60 * 1000), null);
+  assert.equal(readResetToken(token.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')), now), null);
+  assert.equal(readResetToken('garbage', now), null);
+});

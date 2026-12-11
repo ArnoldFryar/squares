@@ -52,6 +52,9 @@ For frontend development, run `npm start` in one terminal and `npm run dev` in a
 | `SESSION_SECRET` | Secret for signing login cookies. Set it, or everyone is logged out on each restart. |
 | `STRIPE_SECRET_KEY` | Enables per-board billing via Stripe Checkout. Use an `sk_test_` key to try it safely. |
 | `STRIPE_WEBHOOK_SECRET` | Optional. Verifies Stripe webhooks at `/api/stripe/webhook` as a backup to the return-page check. |
+| `RESEND_API_KEY` | Optional. Turns on self-serve password reset emails through [Resend](https://resend.com). Without it, the forgot-password page asks people to email you, and the owner panel makes reset links. |
+| `EMAIL_FROM` | Sender for those emails, on a domain verified in Resend (default `GotSquares <hello@gotsquares.com>`). |
+| `SITE_URL` | Base URL used in reset links (default `https://www.gotsquares.com`). |
 | `BOARD_PRICE_CENTS` | Price per board in cents (default 500). |
 | `FREE_BOARDS` | Free boards per commissioner account (default 1). |
 | `DATABASE_URL` | Postgres connection string. If unset, uses PGlite in `DATA_DIR`. |
