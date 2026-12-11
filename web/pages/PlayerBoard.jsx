@@ -126,7 +126,7 @@ export default function PlayerBoard() {
           <div className="card-title">
             <h2>The board</h2>
             <span className="small muted">
-              {open ? (max ? `Pick up to ${max} · tap to select` : 'Tap open squares to select') : pool.rowDigits ? 'Numbers are drawn' : 'Board locked · numbers coming'}
+              {open ? `${max ? `Pick up to ${max} · tap to select` : 'Tap open squares to select'}${pool.autoDraw ? ' · numbers draw when full' : ''}` : pool.rowDigits ? 'Numbers are drawn' : 'Board locked · numbers coming'}
             </span>
           </div>
           <Board data={data} mode="player" selected={selected} mine={mine} onCell={onCell} />
@@ -286,8 +286,8 @@ function ClaimSheet({ pool, count, onClose, onSubmit, onConflict }) {
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} autoFocus required placeholder="e.g. Mike R." />
         </label>
         <label className="field">
-          Phone or email (optional, only the commissioner sees it)
-          <input value={contact} onChange={(e) => setContact(e.target.value)} maxLength={80} placeholder="So they can reach you if you win" />
+          Email or phone (optional, only the commissioner sees it)
+          <input value={contact} onChange={(e) => setContact(e.target.value)} maxLength={80} placeholder="Add an email to hear if you win" />
         </label>
         {err && <div className="error">{err}</div>}
         <div className="row" style={{ justifyContent: 'flex-end' }}>

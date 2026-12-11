@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && vite build --ssr ssr-landing.jsx",
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "test": "node --test test/*.test.js"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.3",

@@ -131,6 +131,19 @@ async function migrate() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
       paid_at TIMESTAMPTZ
     )`,
+    `ALTER TABLE pools ADD COLUMN IF NOT EXISTS auto_draw BOOLEAN NOT NULL DEFAULT false`,
+    `ALTER TABLE pools ADD COLUMN IF NOT EXISTS email_winners BOOLEAN NOT NULL DEFAULT true`,
+    `CREATE TABLE IF NOT EXISTS email_log (
+      pool_id INTEGER NOT NULL REFERENCES pools(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL,
+      ref TEXT NOT NULL,
+      recipient TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'sending',
+      attempts INTEGER NOT NULL DEFAULT 1,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      sent_at TIMESTAMPTZ,
+      PRIMARY KEY (pool_id, kind, ref)
+    )`,
   ];
   for (const s of stmts) await impl.query(s, []);
 }

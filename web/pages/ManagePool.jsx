@@ -131,6 +131,9 @@ export default function ManagePool({ config, refresh }) {
               <Link className="btn" to={`/admin/new?rematch=${encodeURIComponent(slug)}`}>Rematch</Link>
             </div>
           </div>
+          {pool.status === 'open' && pool.autoDraw && !drawn && (
+            <div className="small muted">Numbers draw automatically when all 100 squares are claimed.</div>
+          )}
           <Matchup pool={pool} compact />
         </div>
 
@@ -208,7 +211,7 @@ export default function ManagePool({ config, refresh }) {
 
           {tab === 'players' && <PlayersTab data={data} base={base} run={run} onBulkAdd={() => setBulkOpen(true)} />}
           {tab === 'scores' && <ScoresTab data={data} base={base} run={run} />}
-          {tab === 'settings' && <SettingsTab data={data} base={base} run={run} setConfirm={setConfirm} onDeleted={() => nav('/')} />}
+          {tab === 'settings' && <SettingsTab data={data} config={config} base={base} run={run} setConfirm={setConfirm} onDeleted={() => nav('/')} />}
           {tab === 'activity' && <ActivityTab data={data} />}
         </div>
       </div>
@@ -441,7 +444,7 @@ function ScoresTab({ data, base, run }) {
   );
 }
 
-function SettingsTab({ data, base, run, setConfirm, onDeleted }) {
+function SettingsTab({ data, config, base, run, setConfirm, onDeleted }) {
   const { pool } = data;
   const [f, setF] = useState({
     name: pool.name,
@@ -450,6 +453,8 @@ function SettingsTab({ data, base, run, setConfirm, onDeleted }) {
     payouts: { ...pool.payouts },
     paymentInfo: pool.paymentInfo,
     notes: pool.notes,
+    autoDraw: !!pool.autoDraw,
+    emailWinners: pool.emailWinners !== false,
   });
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
   const periods = pool.periods || periodsFor(pool.league, pool.scoringFormat);
@@ -466,6 +471,8 @@ function SettingsTab({ data, base, run, setConfirm, onDeleted }) {
           payouts: f.payouts,
           paymentInfo: f.paymentInfo,
           notes: f.notes,
+          autoDraw: f.autoDraw,
+          emailWinners: f.emailWinners,
         },
       }),
       'Settings saved',
@@ -489,6 +496,23 @@ function SettingsTab({ data, base, run, setConfirm, onDeleted }) {
         </div>
         <label className="field">How to pay<textarea value={f.paymentInfo} onChange={(e) => set('paymentInfo', e.target.value)} maxLength={500} /></label>
         <label className="field">Rules & notes<textarea value={f.notes} onChange={(e) => set('notes', e.target.value)} maxLength={1000} /></label>
+        {!pool.rowDigits && (
+          <label className="check">
+            <input type="checkbox" checked={f.autoDraw} onChange={(e) => set('autoDraw', e.target.checked)} />
+            Draw the numbers automatically when all 100 squares are claimed
+          </label>
+        )}
+        <div className="stack" style={{ gap: 4 }}>
+          <label className="check">
+            <input type="checkbox" checked={f.emailWinners} onChange={(e) => set('emailWinners', e.target.checked)} />
+            Email players when their square wins
+          </label>
+          <div className="small dim">
+            {config?.emailAlerts === false
+              ? 'Email is not set up on this server yet, so no emails go out.'
+              : 'Only players who left an email address when they claimed get one.'}
+          </div>
+        </div>
         <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn primary" disabled={total > 100}>Save settings</button></div>
       </form>
 
@@ -544,6 +568,8 @@ function describe(a) {
     case 'update_settings': return 'Updated settings';
     case 'assign_bulk': return `Bulk assigned ${d.squares?.length || 0} squares`;
     case 'activated': return 'Board activated (payment received)';
+    case 'winner_email': return `Emailed ${d.player} about winning ${PERIOD_LABELS[d.period] || d.period}`;
+    case 'reminder_email': return `Emailed you a reminder (${d.open} squares open)`;
     default: return a.action;
   }
 }
