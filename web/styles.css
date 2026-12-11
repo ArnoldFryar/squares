@@ -92,6 +92,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--green); box-shad
 .team-badge { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; font-weight: 800; font-size: 14px; flex: none; color: #fff; border: 1px solid rgba(255, 255, 255, 0.15); }
 .team-name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .team-score { font-size: 34px; font-weight: 800; }
+.score-input { width: 72px; }
+.score-winner { white-space: nowrap; }
 .vs { text-align: center; }
 
 /* The board */
@@ -151,7 +153,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--green); box-shad
 .progress > div { height: 100%; background: var(--green); border-radius: 99px; }
 
 /* Tabs */
-.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; margin-bottom: 16px; }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; margin-bottom: 16px; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
 .tab { text-decoration: none; background: none; border: none; padding: 12px 14px; font-weight: 700; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap; }
 .tab.active { color: var(--text); border-bottom-color: var(--green); }
 
@@ -245,8 +248,17 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-
   .team-hint { display: none; }
   .team-name { white-space: normal; line-height: 1.15; font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .team-badge { width: 38px; height: 38px; font-size: 12px; border-radius: 10px; }
-  .team-score { font-size: 26px; }
+  .team-score { font-size: 26px; white-space: nowrap; }
   .matchup { gap: 8px; }
+  /* Badge over the name, so three-digit basketball scores leave room for "Wizards" */
+  .team, .team.right { flex-direction: column; gap: 4px; text-align: center; justify-content: center; }
+  .team.right { flex-direction: column-reverse; }
+  .team > div:not(.team-badge) { width: 100%; }
+  .team-name { font-size: 13px; -webkit-line-clamp: 1; }
+  .tab { padding: 12px 10px; }
+  .score-winner { font-size: 13px; }
+  .score-input { width: 54px; padding-left: 8px; padding-right: 8px; }
+  td, th { padding-left: 6px; padding-right: 6px; }
   .grid4 { grid-template-columns: 1fr 1fr !important; }
 }
 .cell.winner .nm { margin-top: 9px; }
@@ -356,3 +368,4 @@ html, body { overflow-x: hidden; }
 
 /* Recording mode: no money on screen (?record=1) */
 .record-mode .money, .record-mode .cell .paid, .record-mode .cell .unpaid { display: none !important; }
+.record-mode .stats { grid-template-columns: 1fr; }

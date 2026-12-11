@@ -148,7 +148,7 @@ export function Results({ summary }) {
               <div className="sc num">
                 {r.score.away} – {r.score.home}
               </div>
-              <div className="who">{r.winner?.name || (r.winner ? 'Unclaimed square' : 'Waiting on draw')}</div>
+              <div className="who">{r.winner?.name || (r.winner ? 'Unclaimed' : 'Waiting on draw')}</div>
             </>
           ) : (
             <div className="sc"><span className="money">{r.pct ? `${r.pct}% of pot` : 'Not paid out'}</span></div>

@@ -122,7 +122,7 @@ export default function ManagePool({ config, refresh }) {
               <div className="row">
                 <StatusPill status={pool.status} />
                 {pool.gameTime && <span className="small muted">{fmtTime(pool.gameTime)}</span>}
-                {pool.espnEventId ? <span className="pill gray">Live scoring on</span> : <span className="pill gray">Manual scoring</span>}
+                {pool.espnEventId ? <span className="pill gray">{pool.game?.state === 'post' ? 'Scored live' : 'Live scoring on'}</span> : <span className="pill gray">Manual scoring</span>}
               </div>
               <h1>{pool.name}</h1>
             </div>
@@ -195,7 +195,7 @@ export default function ManagePool({ config, refresh }) {
               </div>
               <div className="card-title no-print">
                 <h2>Board</h2>
-                <span className="small muted">Tap any square to assign, edit or mark paid</span>
+                <span className="small muted">Tap any square to assign or edit it<span className="money">, or to mark it paid</span></span>
               </div>
               <Board data={data} mode="admin" showPaid onCell={(idx, sq) => setCell({ idx, sq })} />
               <DrawTimestamp drawnAt={pool.drawnAt} />
@@ -385,12 +385,12 @@ function ScoreRow({ result: r, pool, base, run }) {
         <div style={{ fontWeight: 700 }}>{r.label}</div>
         <div className="tiny muted money">{r.pct}% · {money(r.amount)}</div>
       </td>
-      <td><input className="num" style={{ width: 72 }} inputMode="numeric" value={away} onChange={(e) => setAway(e.target.value.replace(/\D/g, ''))} placeholder={pool.away.abbr} /></td>
-      <td><input className="num" style={{ width: 72 }} inputMode="numeric" value={home} onChange={(e) => setHome(e.target.value.replace(/\D/g, ''))} placeholder={pool.home.abbr} /></td>
+      <td><input className="num score-input" inputMode="numeric" value={away} onChange={(e) => setAway(e.target.value.replace(/\D/g, ''))} placeholder={pool.away.abbr} /></td>
+      <td><input className="num score-input" inputMode="numeric" value={home} onChange={(e) => setHome(e.target.value.replace(/\D/g, ''))} placeholder={pool.home.abbr} /></td>
       <td>
         {r.winner ? (
           <div>
-            <div style={{ fontWeight: 700, color: 'var(--gold)' }}>{r.winner.name || 'Unclaimed'}</div>
+            <div className="score-winner" style={{ fontWeight: 700, color: 'var(--gold)' }}>{r.winner.name || 'Unclaimed'}</div>
             <div className="tiny muted">Square {r.winner.idx} · {r.score.source === 'manual' ? 'manual' : 'live'}</div>
           </div>
         ) : r.merged ? <span className="small muted">Included in final</span> : r.score ? <span className="muted small">Draw numbers first</span> : <span className="dim small">—</span>}
