@@ -7,6 +7,7 @@ import { Spinner } from './components.jsx';
 import Home from './pages/Home.jsx';
 import Landing from './pages/Landing.jsx';
 import DemoBoard from './pages/DemoBoard.jsx';
+import Showcase from './pages/Showcase.jsx';
 import { AuthForm, ForgotPassword, ResetPassword } from './pages/Auth.jsx';
 import Account from './pages/Account.jsx';
 import Owner from './pages/Owner.jsx';
@@ -31,6 +32,7 @@ function App({ initialConfig }) {
     <Routes>
       <Route path="/" element={user ? <Home config={config} /> : <Landing config={config} />} />
       <Route path="/demo" element={<DemoBoard config={config} />} />
+      <Route path="/showcase" element={<Showcase />} />
       <Route path="/login" element={guest(<AuthForm mode="login" onDone={refresh} />)} />
       <Route path="/signup" element={guest(<AuthForm mode="signup" onDone={refresh} />)} />
       <Route path="/forgot" element={guest(<ForgotPassword config={config} />)} />

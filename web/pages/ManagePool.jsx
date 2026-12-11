@@ -179,7 +179,7 @@ export default function ManagePool({ config, refresh }) {
             {[
               ['board', 'Board'],
               ['players', `Players (${players.length})`],
-              ['scores', 'Scores & payouts'],
+              ['scores', <>Scores &amp; <span className="money">payouts</span><span className="record-only">winners</span></>],
               ['settings', 'Settings'],
               ['activity', 'Activity'],
             ].map(([k, l]) => (
@@ -408,7 +408,7 @@ function ScoresTab({ data, base, run }) {
   return (
     <div className="stack">
       <div className="card">
-        <div className="card-title"><h2>Payouts</h2><span className="small muted money">{money(summary.pot)} pot from {summary.claimed} squares</span></div>
+        <div className="card-title"><h2><span className="money">Payouts</span><span className="record-only">Winners</span></h2><span className="small muted money">{money(summary.pot)} pot from {summary.claimed} squares</span></div>
         <Results summary={summary} />
       </div>
       <div className="card stack">

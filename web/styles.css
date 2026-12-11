@@ -369,3 +369,8 @@ html, body { overflow-x: hidden; }
 /* Recording mode: no money on screen (?record=1) */
 .record-mode .money, .record-mode .cell .paid, .record-mode .cell .unpaid { display: none !important; }
 .record-mode .stats { grid-template-columns: 1fr; }
+.record-only { display: none; }
+.record-mode .record-only { display: inline; }
+.showcase-feed { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.showcase-feed li { padding: 10px 12px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; font-size: 14px; animation: feed-in 0.35s ease-out; }
+@keyframes feed-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }

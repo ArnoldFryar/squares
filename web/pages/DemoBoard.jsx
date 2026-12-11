@@ -171,7 +171,7 @@ export default function DemoBoard({ config }) {
           <>
             <div className="card stack">
               <div className="spread">
-                <h2>Payouts</h2>
+                <h2><span className="money">Payouts</span><span className="record-only">Winners</span></h2>
                 {!drawnAt && <button className="btn gold" onClick={draw}>Draw sample numbers</button>}
               </div>
               <Results summary={summary} />

@@ -137,7 +137,7 @@ export default function PlayerBoard() {
 
         <div className="card">
           <div className="card-title">
-            <h2>Payouts</h2>
+            <h2><span className="money">Payouts</span><span className="record-only">Winners</span></h2>
             <span className="small muted">Last digit of each team's score</span>
           </div>
           <Results summary={summary} />
