@@ -21,6 +21,19 @@ export async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 
+// Recording mode hides pot, prices and paid markers so the board can be screen-recorded for social
+// posts. Turn it on with ?record=1 and off with ?record=0; it lasts for the browser tab.
+export function initRecordMode() {
+  try {
+    const flag = new URLSearchParams(window.location.search).get('record');
+    if (flag === '1') sessionStorage.setItem('gs-record', '1');
+    if (flag === '0') sessionStorage.removeItem('gs-record');
+    document.documentElement.classList.toggle('record-mode', sessionStorage.getItem('gs-record') === '1');
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 export const money = (cents) => {
   const v = (Number(cents) || 0) / 100;
   return v.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: v % 1 ? 2 : 0 });

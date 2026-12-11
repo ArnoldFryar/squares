@@ -204,7 +204,10 @@ export function parseGame(league, g) {
   const codeOnly = /^(in|pre|post|live)$/i.test(f.status.trim());
   const periodLabel = f.period > (halves ? 2 : 4) ? 'OT' : f.period ? `${halves ? 'H' : 'Q'}${f.period}` : '';
   let detail = state === 'pre' ? '' : codeOnly ? (state === 'post' ? 'Final' : periodLabel) : f.status;
-  if (state === 'in' && f.clock && !detail.includes(f.clock)) detail = `${detail} ${f.clock}`.trim();
+  if (state === 'in' && f.clock && !detail.includes(f.clock)) {
+    // Some feeds put the period in the clock ("Q1 3:20") and in the status ("1st Qtr"); show it once.
+    detail = /^(?:q[1-4]|h[12]|ot\d*)\b/i.test(f.clock.trim()) ? f.clock.trim() : `${detail} ${f.clock}`.trim();
+  }
   if (state === 'in' && !detail) detail = f.period ? `${halves ? 'Half' : 'Q'}${f.period}` : 'Live';
 
   return {

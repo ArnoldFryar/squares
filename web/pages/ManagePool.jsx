@@ -169,9 +169,9 @@ export default function ManagePool({ config, refresh }) {
             <div className="v num">{summary.claimed}<span className="dim" style={{ fontSize: 15 }}>/100</span></div>
             <div className="progress"><div style={{ width: `${summary.claimed}%` }} /></div>
           </div>
-          <div className="stat"><div className="k">Pot</div><div className="v num">{money(summary.pot)}</div></div>
-          <div className="stat"><div className="k">Collected</div><div className="v num" style={{ color: 'var(--green)' }}>{money(summary.collected)}</div></div>
-          <div className="stat"><div className="k">Outstanding</div><div className="v num" style={{ color: outstanding ? 'var(--gold)' : undefined }}>{money(outstanding)}</div></div>
+          <div className="stat money"><div className="k">Pot</div><div className="v num">{money(summary.pot)}</div></div>
+          <div className="stat money"><div className="k">Collected</div><div className="v num" style={{ color: 'var(--green)' }}>{money(summary.collected)}</div></div>
+          <div className="stat money"><div className="k">Outstanding</div><div className="v num" style={{ color: outstanding ? 'var(--gold)' : undefined }}>{money(outstanding)}</div></div>
         </div>
 
         <div>
@@ -337,14 +337,14 @@ function PlayersTab({ data, base, run, onBulkAdd }) {
       <div className="spread">
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search players" style={{ maxWidth: 280 }} />
         <div className="row">
-          <span className="small muted">{unpaidCount} unpaid square{unpaidCount === 1 ? '' : 's'}</span>
+          <span className="small muted money">{unpaidCount} unpaid square{unpaidCount === 1 ? '' : 's'}</span>
           {canBulkAdd && <button className="btn" onClick={onBulkAdd}>Bulk add players</button>}
         </div>
       </div>
       <div className="table-scroll">
         <table>
           <thead>
-            <tr><th>Player</th><th>Contact</th><th>Squares</th><th>Owes</th><th>Status</th><th /></tr>
+            <tr><th>Player</th><th>Contact</th><th>Squares</th><th className="money">Owes</th><th className="money">Status</th><th className="money" /></tr>
           </thead>
           <tbody>
             {list.map((p) => {
@@ -355,11 +355,11 @@ function PlayersTab({ data, base, run, onBulkAdd }) {
                   <td style={{ fontWeight: 700 }}>{p.name}</td>
                   <td className="small muted">{p.contact || '—'}</td>
                   <td className="num">{p.squares}</td>
-                  <td className="num">{owes ? money(owes) : '—'}</td>
-                  <td>
+                  <td className="num money">{owes ? money(owes) : '—'}</td>
+                  <td className="money">
                     {allPaid ? <span className="pill green">Paid</span> : p.paid ? <span className="pill gold">{p.paid}/{p.squares} paid</span> : <span className="pill red">Unpaid</span>}
                   </td>
-                  <td style={{ textAlign: 'right' }}>
+                  <td className="money" style={{ textAlign: 'right' }}>
                     <button className="btn sm" onClick={() => run(() => api(`${base}/players/paid`, { method: 'POST', body: { key: p.key, paid: !allPaid } }), allPaid ? `${p.name} marked unpaid` : `${p.name} marked paid`)}>
                       {allPaid ? 'Mark unpaid' : 'Mark all paid'}
                     </button>
@@ -383,7 +383,7 @@ function ScoreRow({ result: r, pool, base, run }) {
     <tr>
       <td>
         <div style={{ fontWeight: 700 }}>{r.label}</div>
-        <div className="tiny muted">{r.pct}% · {money(r.amount)}</div>
+        <div className="tiny muted money">{r.pct}% · {money(r.amount)}</div>
       </td>
       <td><input className="num" style={{ width: 72 }} inputMode="numeric" value={away} onChange={(e) => setAway(e.target.value.replace(/\D/g, ''))} placeholder={pool.away.abbr} /></td>
       <td><input className="num" style={{ width: 72 }} inputMode="numeric" value={home} onChange={(e) => setHome(e.target.value.replace(/\D/g, ''))} placeholder={pool.home.abbr} /></td>
@@ -408,7 +408,7 @@ function ScoresTab({ data, base, run }) {
   return (
     <div className="stack">
       <div className="card">
-        <div className="card-title"><h2>Payouts</h2><span className="small muted">{money(summary.pot)} pot from {summary.claimed} squares</span></div>
+        <div className="card-title"><h2>Payouts</h2><span className="small muted money">{money(summary.pot)} pot from {summary.claimed} squares</span></div>
         <Results summary={summary} />
       </div>
       <div className="card stack">

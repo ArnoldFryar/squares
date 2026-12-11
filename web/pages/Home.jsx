@@ -104,7 +104,7 @@ export default function Home({ config }) {
                   <div className="spread small">
                     <span className="num"><b>{p.claimed}</b>/100 claimed</span>
                     <span className="num muted">
-                      {p.paid}/{p.claimed} paid · {money(p.claimed * p.priceCents)}
+                      {p.paid}/{p.claimed} paid<span className="money"> · {money(p.claimed * p.priceCents)}</span>
                     </span>
                   </div>
                   <div className="progress"><div style={{ width: `${p.claimed}%` }} /></div>
