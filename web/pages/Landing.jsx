@@ -7,7 +7,7 @@ import { Footer } from '../components.jsx';
 const FEATURES = [
   ['📲', 'No app for players', 'Share one link or a QR code. Players tap their squares and type a name. That\'s it.'],
   ['💵', 'Track who paid', 'Mark squares paid as money comes in. See the pot, what\'s collected and who still owes.'],
-  ['🎲', 'Verifiable number draw', 'Guests can see when the numbers were drawn and use the published seed to check the order.'],
+  ['🎲', 'Verifiable number draw', 'Guests can see the draw time and verify both number orders with one tap.'],
   ['📡', 'Live scoring', 'Pick an NFL, NBA or college game and winners fill in from live scores.'],
   ['📺', 'TV mode', 'Put the board on the big screen at the party, with a QR code for late joiners.'],
   ['🧾', 'Full activity log', 'Every claim, payment, draw and score is recorded with a timestamp.'],

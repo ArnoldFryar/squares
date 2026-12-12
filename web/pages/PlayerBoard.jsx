@@ -96,7 +96,7 @@ export default function PlayerBoard() {
           <div className="spread">
             <div className="stack" style={{ gap: 4 }}>
               <div className="row">
-                <StatusPill status={pool.status} />
+                <StatusPill status={!pool.activated ? 'pending' : pool.status} />
                 {pool.gameTime && <span className="small muted">{fmtTime(pool.gameTime)}</span>}
               </div>
               <h1>{pool.name}</h1>
@@ -132,7 +132,7 @@ export default function PlayerBoard() {
           <div className="card-title">
             <h2>The board</h2>
             <span className="small muted">
-              {open ? `${max ? `Pick up to ${max} · tap to select` : 'Tap open squares to select'}${pool.autoDraw ? ' · numbers draw when full' : ''}` : pool.rowDigits ? 'Numbers are drawn' : 'Board locked · numbers coming'}
+              {open ? `${max ? `Pick up to ${max} · tap to select` : 'Tap open squares to select'}${pool.autoDraw ? ' · numbers draw when full' : ''}` : !pool.activated ? 'Waiting for activation' : pool.rowDigits ? 'Numbers are drawn' : 'Claims paused · waiting for the draw'}
             </span>
           </div>
           <Board data={data} mode="player" selected={selected} mine={mine} onCell={onCell} />
@@ -218,7 +218,9 @@ export default function PlayerBoard() {
           count={selected.size}
           onClose={() => setSheet(false)}
           onSubmit={async (name, contact, updates) => {
-            const res = await api(`/api/pools/${slug}/claim`, { method: 'POST', body: { name, contact, updates, indices: [...selected] } });
+            const key = (value) => value?.trim().toLowerCase().replace(/\s+/g, ' ');
+            const previousToken = myClaims.find((c) => key(c.name) === key(name))?.token;
+            const res = await api(`/api/pools/${slug}/claim`, { method: 'POST', body: { name, contact, updates, previousToken, indices: [...selected] } });
             saveProfile({ name, contact, updates });
             const next = [...claims.filter((c) => !res.claims.some((x) => x.idx === c.idx)), ...res.claims.map((c) => ({ ...c, name }))];
             setClaims(next);
@@ -247,7 +249,7 @@ export default function PlayerBoard() {
               <div className="small" style={{ whiteSpace: 'pre-wrap' }}>{pool.paymentInfo}</div>
             </div>
           )}
-          <p className="small dim" style={{ margin: 0 }}>Numbers get drawn once the board locks. This page updates live.</p>
+          <p className="small dim" style={{ margin: 0 }}>{pool.drawnAt ? 'Numbers have been drawn.' : pool.autoDraw ? 'Numbers draw when all 100 squares fill or the commissioner starts the draw.' : 'The commissioner will draw the numbers.'} This page updates live.</p>
           <button className="btn primary block" onClick={() => setDone(null)}>Got it</button>
           <p className="small muted" style={{ margin: 0, textAlign: 'center' }}>
             Running a pool for your own group? <a href={RUN_OWN_URL}>Your first board is free.</a>

@@ -40,7 +40,7 @@ export default function BulkAdd({ data, base, reload, onClose, onDone }) {
     <Modal onClose={saving ? undefined : onClose}>
       <h2>Bulk add players</h2>
       <p className="small muted" style={{ margin: 0 }}>
-        Enter one name per square. Repeat a name to give that player more squares. The preview skips occupied squares.
+        Enter one name per square. Repeat a name to give that player more squares. Use a last initial for different people with the same name. The preview skips occupied squares.
       </p>
       <label className="field">
         Player names

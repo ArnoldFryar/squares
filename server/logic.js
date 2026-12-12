@@ -41,8 +41,11 @@ export function computeResults(pool, squares, scores) {
     const pct = Number(pool.payouts?.[period] || 0)
       + (period === 'final' && mergeRegulation ? Number(pool.payouts?.q4 || 0) : 0);
     const amount = Math.round((pot * pct) / 100);
-    if (!sc) return { period, label: PERIOD_LABELS[period], pct, amount, score: null, winner: null };
-    const idx = merged ? null : winningIndex(pool, sc.home, sc.away);
+    if (!sc) {
+      const pending = pool.game_state?.pending?.includes(period) || false;
+      return { period, label: PERIOD_LABELS[period], pct, amount, score: null, winner: null, pending };
+    }
+    const idx = merged || pct === 0 ? null : winningIndex(pool, sc.home, sc.away);
     const sq = idx == null ? null : byIdx.get(idx);
     return {
       period,

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { test } from 'node:test';
 import { computeResults, digitsFromSeed } from '../server/logic.js';
+import { verifyDraw } from '../web/verifyDraw.js';
 import { parseGame } from '../server/scores.js';
 
 const scoringPool = (format) => ({
@@ -100,6 +101,47 @@ test('demo seed reproduces the published sample number order', () => {
   const seed = 'd39ea9fd56ab4fb3d91b20c8408ab74fef7387e67b07a1822f5106336b3ea3401';
   assert.deepEqual(digitsFromSeed(seed, 'rows'), [4, 9, 1, 5, 7, 6, 2, 0, 8, 3]);
   assert.deepEqual(digitsFromSeed(seed, 'cols'), [8, 9, 1, 2, 5, 3, 6, 0, 7, 4]);
+});
+
+test('browser verification detects changed orders and seeds', async () => {
+  const drawSeed = '0'.repeat(64);
+  const draw = { drawSeed, rowDigits: digitsFromSeed(drawSeed, 'rows'), colDigits: digitsFromSeed(drawSeed, 'cols') };
+  assert.equal(await verifyDraw(draw), true);
+  assert.equal(await verifyDraw({ ...draw, rowDigits: draw.rowDigits.toReversed() }), false);
+  assert.equal(await verifyDraw({ ...draw, colDigits: draw.colDigits.toReversed() }), false);
+  assert.equal(await verifyDraw({ ...draw, drawSeed: '1'.repeat(64) }), false);
+});
+
+test('incomplete lines stay pending while reported zeroes count', () => {
+  const game = {
+    status_state: 'in_progress', status: 'Halftime', home_team_score: 10, visitor_team_score: 7,
+    home_team_q1: 7, visitor_team_q1: 0, home_team_q2: null, visitor_team_q2: 7,
+  };
+  for (const bad of [null, undefined, '', ' ', -1, 'unknown', false]) {
+    const ev = parseGame('nfl', { ...game, home_team_q2: bad });
+    assert.deepEqual(ev.scores.q1, { home: 7, away: 0 });
+    assert.equal(ev.scores.q2, undefined);
+    assert.deepEqual(ev.pending, ['q2']);
+    const pool = { ...scoringPool('standard'), game_state: ev };
+    const half = computeResults(pool, squares, []).results[1];
+    assert.equal(half.pending, true);
+    assert.equal(half.winner, null);
+    assert.equal(computeResults(pool, squares, [score('q2', 10, 7)]).results[1].winner.idx, 7);
+  }
+  assert.deepEqual(parseGame('nfl', { ...game, home_team_q2: 3 }).scores.q2, { home: 10, away: 7 });
+  const final = parseGame('nfl', { ...game, status: 'Final', status_state: 'final', home_team_score: null });
+  assert.equal(final.scores.final, undefined);
+  assert.ok(final.pending.includes('final'));
+  assert.equal(parseGame('ncaab', { status_state: 'final', away_score_h1: 20 }).scores.q2, undefined);
+});
+
+test('zero-percent periods keep their score without winners, including free games', () => {
+  for (const price_cents of [0, 500]) {
+    const pool = { ...scoringPool('standard'), price_cents, payouts: { q1: 0, q2: 0, q3: 0, final: 100 } };
+    const { results } = computeResults(pool, squares, ['q1', 'q2', 'q3', 'final'].map((p) => score(p, 7, 7)));
+    assert.ok(results.slice(0, 3).every((r) => r.score.home === 7 && r.winner === null));
+    assert.equal(results.at(-1).winner.name, 'Alex');
+  }
 });
 
 test('commissioner APIs keep bulk assignments atomic and reuse normal activation', { timeout: 20_000 }, async (t) => {
@@ -237,6 +279,66 @@ test('commissioner APIs keep bulk assignments atomic and reuse normal activation
   })).status, 400);
 
   const owner = await signup('owner@example.test');
+  await t.test('distinct guests need distinct names and payments stay independent', async () => {
+    const { cookie } = owner;
+    const { body: board } = await post('/api/admin/pools', settings, cookie);
+    const route = `/api/admin/pools/${board.slug}`;
+    const claim = (idx, name, contact, previousToken) =>
+      post(`/api/pools/${board.slug}/claim`, { name, contact, indices: [idx], previousToken });
+    const first = await claim(1, 'Alex', 'one@example.test');
+    const token = first.body.claims[0].token;
+    assert.equal((await claim(2, ' ALEX ', 'two@example.test')).status, 400);
+    assert.equal((await claim(2, 'Alex', 'one@example.test')).status, 400);
+    assert.equal((await claim(2, 'Alex', 'two@example.test', token)).status, 400);
+    assert.equal((await claim(2, 'Alex B', 'two@example.test')).status, 200);
+    assert.equal((await claim(3, 'Alex', 'one@example.test', token)).status, 200);
+    assert.equal((await post(`${route}/players/paid`, { key: 'alex', contact: 'one@example.test', paid: true }, cookie)).body.updated, 2);
+    const data = (await request(route, { cookie })).body;
+    assert.deepEqual(data.squares.map((sq) => sq.paid), [true, false, true]);
+    assert.equal(data.summary.collected, 1000);
+    assert.equal(data.players.length, 2);
+    const concurrent = await Promise.all([claim(4, 'Pat', ''), claim(5, 'pat', '')]);
+    assert.deepEqual(concurrent.map((r) => r.status).sort(), [200, 400]);
+  });
+
+  await t.test('pause is reversible, draw freezes terms and ownership, score history survives clearing', async () => {
+    const { cookie } = owner;
+    const { body: board } = await post('/api/admin/pools', settings, cookie);
+    const route = `/api/admin/pools/${board.slug}`;
+    const player = `/api/pools/${board.slug}`;
+    const send = (path, method, body) => request(route + path, { method, body, cookie });
+    const get = async () => (await request(route, { cookie })).body;
+    const first = await post(player + '/claim', { name: 'Taylor', indices: [25] });
+    assert.equal((await send('/status', 'POST', { status: 'locked' })).status, 200);
+    assert.equal((await get()).pool.drawSeed, null);
+    assert.equal((await post(player + '/claim', { name: 'Sam', indices: [41] })).status, 400);
+    assert.equal((await send('/status', 'POST', { status: 'open' })).status, 200);
+    assert.equal((await send('/draw', 'POST', {})).status, 200);
+    assert.equal((await send('/reset-draw', 'POST', {})).status, 409);
+    assert.equal((await send('/reset-draw', 'POST', { confirm: (await get()).pool.drawSeed })).status, 200);
+    assert.equal((await send('/draw', 'POST', {})).status, 200);
+    const { pool } = await get();
+    assert.equal((await post(player + '/release', { idx: 25, token: first.body.claims[0].token })).status, 403);
+    assert.equal((await send('/squares/41', 'PUT', { name: 'Late entry' })).status, 409);
+    assert.equal((await send('/scores/final', 'PUT', { home: pool.rowDigits[2], away: pool.colDigits[5] })).status, 200);
+    assert.equal((await send('/status', 'POST', { status: 'final' })).status, 200);
+    assert.equal((await send('/squares/25', 'PUT', { name: 'Casey' })).status, 409);
+    assert.equal((await send('/squares/25', 'DELETE')).status, 409);
+    assert.equal((await send('', 'PATCH', { priceCents: 5000 })).status, 409);
+    assert.equal((await send('', 'PATCH', { payouts: { final: 100 } })).status, 409);
+    assert.equal((await send('', 'PATCH', { notes: 'Thanks!' })).status, 200);
+    assert.equal((await send('/squares/25', 'PATCH', { paid: true })).status, 200);
+    const current = await get();
+    assert.equal(current.summary.collected, 500);
+    const result = current.summary.results.at(-1);
+    assert.equal(result.winner.name, 'Taylor');
+    assert.equal((await send('/scores/final', 'DELETE', {})).status, 409);
+    assert.equal((await send('/scores/final', 'DELETE', { previous: result.score })).status, 200);
+    assert.equal((await send('/status', 'POST', { status: 'locked' })).status, 200);
+    assert.equal((await send('/reset-draw', 'POST', { confirm: pool.drawSeed })).status, 409);
+    assert.equal((await get()).pool.canResetDraw, false);
+  });
+
   const liveBoard = async (format) => {
     const match = await post('/api/admin/pools', { ...settings, league: 'nfl', scoringFormat: format, espnEventId: '5150' }, owner.cookie);
     assert.equal(match.status, 200);
@@ -252,9 +354,13 @@ test('commissioner APIs keep bulk assignments atomic and reuse normal activation
   let entries = (await liveOvertime.load()).body.summary.results;
   assert.deepEqual(entries[3].score, { home: 17, away: 17, source: 'live' });
   assert.deepEqual(entries[4].score, { home: 24, away: 17, source: 'live' });
-  assert.equal((await request(`${liveOvertime.route}/scores/final`, {
-    method: 'PUT', body: { home: 25, away: 17 }, cookie: owner.cookie,
-  })).status, 200);
+  const correct = (previous) => request(`${liveOvertime.route}/scores/final`, {
+    method: 'PUT', body: { home: 25, away: 17, previous }, cookie: owner.cookie,
+  });
+  assert.equal((await correct()).status, 409);
+  assert.equal((await correct(entries[4].score)).status, 200);
+  assert.equal((await correct(entries[4].score)).status, 409);
+  assert.deepEqual((await liveOvertime.load()).body.audit.find((e) => e.action === 'score_manual').detail.previous, entries[4].score);
   assert.equal((await post(`${liveOvertime.route}/sync`, {}, owner.cookie)).status, 200);
   entries = (await liveOvertime.load()).body.summary.results;
   assert.deepEqual(entries[4].score, { home: 25, away: 17, source: 'manual' });

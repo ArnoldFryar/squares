@@ -82,7 +82,11 @@ async function getJson(league, path, params = []) {
 }
 
 // ---- normalization ----
-const n = (v) => (v == null || v === '' ? null : Number(v));
+const n = (v) => {
+  if (typeof v !== 'number' && (typeof v !== 'string' || !v.trim())) return null;
+  const value = Number(v);
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+};
 
 function team(league, t) {
   const abbr = t?.abbreviation || (t?.name || 'TBD').slice(0, 4).toUpperCase();
@@ -106,8 +110,8 @@ function fields(league, g) {
       return {
         home: [1, 2, 3, 4].map((i) => n(g[`home_team_q${i}`])),
         away: [1, 2, 3, 4].map((i) => n(g[`visitor_team_q${i}`])),
-        homeScore: Number(g.home_team_score || 0),
-        awayScore: Number(g.visitor_team_score || 0),
+        homeScore: n(g.home_team_score),
+        awayScore: n(g.visitor_team_score),
         period: null,
         clock: '',
         status: String(g.status || ''),
@@ -117,8 +121,8 @@ function fields(league, g) {
       return {
         home: [1, 2, 3, 4].map((i) => n(g[`home_score_q${i}`])),
         away: [1, 2, 3, 4].map((i) => n(g[`away_score_q${i}`])),
-        homeScore: Number(g.home_score || 0),
-        awayScore: Number(g.away_score || 0),
+        homeScore: n(g.home_score),
+        awayScore: n(g.away_score),
         period: g.period == null ? null : Number(g.period),
         clock: g.time || '',
         status: String(g.status || ''),
@@ -128,8 +132,8 @@ function fields(league, g) {
       return {
         home: [1, 2, 3, 4].map((i) => n(g[`home_q${i}`])),
         away: [1, 2, 3, 4].map((i) => n(g[`visitor_q${i}`])),
-        homeScore: Number(g.home_team_score || 0),
-        awayScore: Number(g.visitor_team_score || 0),
+        homeScore: n(g.home_team_score),
+        awayScore: n(g.visitor_team_score),
         period: g.period == null ? null : Number(g.period),
         clock: g.time && g.time !== 'Final' ? g.time : '',
         status: String(g.status || ''),
@@ -139,8 +143,8 @@ function fields(league, g) {
       return {
         home: [n(g.home_score_h1), n(g.home_score_h2)],
         away: [n(g.away_score_h1), n(g.away_score_h2)],
-        homeScore: Number(g.home_score || 0),
-        awayScore: Number(g.away_score || 0),
+        homeScore: n(g.home_score),
+        awayScore: n(g.away_score),
         period: g.period == null ? null : Number(g.period),
         clock: '',
         status: String(g.period_detail || g.status || ''),
@@ -181,24 +185,30 @@ export function parseGame(league, g) {
     return f.home.slice(p).some((v) => v) || f.away.slice(p).some((v) => v);
   };
 
-  // Cumulative score after p segments. Missing values count as 0 once the
-  // segment is over, as long as the feed has reported something for the game.
-  const cum = (arr, p) => arr.slice(0, p).reduce((a, b) => a + (b || 0), 0);
-  const hasData = (p) => f.home.slice(0, p).some((v) => v != null) || f.away.slice(0, p).some((v) => v != null);
-
+  // Missing points are not a shutout. Wait for both complete lines.
   const scores = {};
+  const pending = [];
+  function record(period, count) {
+    const home = f.home.slice(0, count);
+    const away = f.away.slice(0, count);
+    if (![...home, ...away].every(Number.isFinite)) {
+      pending.push(period);
+      return;
+    }
+    const sum = (line) => line.reduce((a, b) => a + b, 0);
+    scores[period] = { home: sum(home), away: sum(away) };
+  }
   if (halves) {
-    if (segmentDone(1) && hasData(1)) scores.q2 = { home: cum(f.home, 1), away: cum(f.away, 1) };
+    if (segmentDone(1)) record('q2', 1);
   } else {
-    [1, 2, 3].forEach((p) => {
-      if (segmentDone(p) && hasData(p)) scores[`q${p}`] = { home: cum(f.home, p), away: cum(f.away, p) };
-    });
-    const quarterTotals = [...f.home, ...f.away];
-    if ((segmentDone(4) || (state === 'in' && overtime)) && quarterTotals.every(Number.isFinite)) {
-      scores.q4 = { home: cum(f.home, 4), away: cum(f.away, 4) };
+    for (let p = 1; p <= 4; p++) {
+      if (segmentDone(p) || (state === 'in' && overtime)) record(`q${p}`, p);
     }
   }
-  if (state === 'post') scores.final = { home: f.homeScore, away: f.awayScore };
+  if (state === 'post') {
+    if (f.homeScore == null || f.awayScore == null) pending.push('final');
+    else scores.final = { home: f.homeScore, away: f.awayScore };
+  }
 
   // Some feeds send only a short code ("in", "post"); build a readable label instead.
   const codeOnly = /^(in|pre|post|live)$/i.test(f.status.trim());
@@ -219,6 +229,7 @@ export function parseGame(league, g) {
     home: { ...team(league, g.home_team), score: f.homeScore },
     away: { ...team(league, g.visitor_team), score: f.awayScore },
     scores,
+    pending,
     segments: segs,
   };
 }

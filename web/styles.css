@@ -409,3 +409,40 @@ html, body { overflow-x: hidden; }
 .chip:hover { border-color: var(--green); color: var(--text); }
 @media (prefers-reduced-motion: reduce) { .announcement { animation: none; } }
 @media print { .announcement { display: none; } }
+
+.draw-verification { display: grid; gap: 8px; justify-items: start; min-width: 0; }
+.draw-verification details { min-width: 0; max-width: 100%; }
+.draw-verification [role="status"]:empty { display: none; }
+.draw-verification .error { display: block; }
+input:disabled { opacity: .75; cursor: default; }
+
+@media screen and (max-width: 640px) {
+  .player-payments table, .score-editor table,
+  .player-payments tbody, .score-editor tbody { display: block; }
+  .player-payments thead, .score-editor thead { display: none; }
+  .player-payments tr, .score-editor tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    gap: 8px;
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
+  }
+  .player-payments td, .score-editor td {
+    padding: 0;
+    border: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .player-payments td:nth-child(-n+2), .score-editor td:first-child,
+  .score-editor td:nth-child(n+4) { grid-column: 1 / -1; }
+  .player-payments td[data-label]::before, .score-editor td[data-label]::before {
+    content: attr(data-label) ' ';
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .player-payments .btn, .score-editor .btn, .draw-verification .btn { min-height: 44px; }
+  .score-editor .score-input { display: block; width: 100%; font-size: 16px; }
+  .score-editor td:last-child { display: flex; gap: 8px; }
+  .score-editor .btn { flex: 1; }
+}

@@ -47,6 +47,7 @@ export const fmtTime = (iso) =>
 export { PERIOD_SHORT } from '../shared/scoring.js';
 
 export const STATUS_META = {
+  pending: { label: 'Not active', tone: 'gray' },
   open: { label: 'Open', tone: 'green', hint: 'Squares are up for grabs' },
   locked: { label: 'Locked', tone: 'blue', hint: 'Board is locked' },
   live: { label: 'Live', tone: 'red', hint: 'Game in progress' },

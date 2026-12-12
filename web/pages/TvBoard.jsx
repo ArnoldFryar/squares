@@ -28,7 +28,7 @@ export function TvBoardView({ data, qrSrc, boardUrl, demo = false }) {
                 <div className="team-badge" style={{ background: teamColor(t, i ? '#1d4ed8' : '#b91c1c') }}>{t.abbr}</div>
                 <b style={{ fontSize: 18 }}>{t.name}</b>
               </div>
-              <div className="tv-score num">{g && g.state !== 'pre' ? (i ? g.home : g.away) : <span className="dim">0</span>}</div>
+              <div className="tv-score num">{g && g.state !== 'pre' ? ((i ? g.home : g.away) ?? '…') : <span className="dim">0</span>}</div>
             </div>
           ))}
         </div>
@@ -38,7 +38,7 @@ export function TvBoardView({ data, qrSrc, boardUrl, demo = false }) {
             <div key={r.period} className="spread" style={{ fontSize: 18 }}>
               <span className="muted">{r.label}</span>
               <span>
-                {r.winner ? <b style={{ color: 'var(--gold)' }}>{r.winner.name || 'Unclaimed'}</b> : <span className="num money">{r.pct ? (pool.priceCents ? money(r.amount) : '🏆') : '—'}</span>}
+                {r.pending ? 'Confirming score…' : r.winner ? <b style={{ color: 'var(--gold)' }}>{r.winner.name || 'Unclaimed'}</b> : <span className="num money">{r.pct ? (pool.priceCents ? money(r.amount) : '🏆') : '—'}</span>}
               </span>
             </div>
           ))}

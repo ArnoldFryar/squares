@@ -261,10 +261,9 @@ export async function sendWinnerEmails({ audit, notify }) {
       if (!ready.has(result.period) || !result.winner || !result.score) continue;
       const square = byIdx.get(result.winner.idx);
       if (!square) continue;
-      const to = isEmail(square.contact)
-        ? square.contact.trim()
-        : sq.rows.find((s) => s.player_key === square.player_key && isEmail(s.contact))?.contact.trim();
-      if (!to) continue;
+      // A matching name alone cannot identify the winner.
+      if (!isEmail(square.contact)) continue;
+      const to = square.contact.trim();
       const ref = `${result.period}:${result.winner.idx}`;
       const key = await claimSend(pool.id, 'winner', ref, to);
       if (!key) continue;
