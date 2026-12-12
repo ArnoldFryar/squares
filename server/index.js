@@ -509,7 +509,7 @@ app.get('/api/admin/pools', async (req, res) => {
       name: p.name,
       gameType: p.game_type, slotCount: slotCount(p), partySlug: p.party_slug,
       league: p.league,
-      status: p.game_type === "props" && locked(p) && p.status === "open" ? "locked" : p.status,
+      status: listStatus(p),
       gameTime: p.game_time,
       home: { name: p.home_team, abbr: p.home_abbr, color: p.home_color },
       away: { name: p.away_team, abbr: p.away_abbr, color: p.away_color },
@@ -519,9 +519,18 @@ app.get('/api/admin/pools', async (req, res) => {
       game: p.game_state,
       activated: p.activated,
       ownerEmail: all ? p.owner_email : undefined,
-    })),
+    })).sort((a, b) => (a.status === 'expired') - (b.status === 'expired')),
   });
 });
+
+// A board that never drew before its game ended shows as expired in the list, below active boards.
+const EXPIRE_AFTER_MS = 12 * 60 * 60 * 1000;
+function listStatus(p) {
+  if (p.game_type === 'props') return locked(p) && p.status === 'open' ? 'locked' : p.status;
+  const over = p.game_state?.state === 'post'
+    || (p.game_time && new Date(p.game_time).getTime() < Date.now() - EXPIRE_AFTER_MS);
+  return p.status === 'open' && !p.drawn_at && over ? 'expired' : p.status;
+}
 
 function readPayouts(body, league, format, fallback = defaultPayouts(league, format), type = 'squares') {
   const src = body?.payouts || fallback;
