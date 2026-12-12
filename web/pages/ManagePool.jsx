@@ -150,7 +150,7 @@ export default function ManagePool({ config, refresh }) {
             <div className="small muted">Claims are paused. Select {drawLabel} to start picking winners.</div>
           )}
           {pool.activated && pool.status === 'open' && pool.autoDraw && !!pool.slotCount && !drawn && (
-            <div className="small muted">The draw starts when all {pool.slotCount} {unit(pool)}s are claimed.</div>
+            <div className="small muted">The draw starts when all {pool.slotCount} {unit(pool)}s are claimed, or at kickoff if any are claimed.</div>
           )}
           <Matchup pool={pool} compact />
           <div className="spread no-print">
@@ -578,7 +578,7 @@ function SettingsTab({ data, config, base, run, setConfirm, onDeleted }) {
         {!pool.drawnAt && !props && (
           <label className="check">
             <input type="checkbox" checked={f.autoDraw} onChange={(e) => set('autoDraw', e.target.checked)} />
-            Draw automatically when all spots are claimed
+            Draw automatically when all spots are claimed or at kickoff
           </label>
         )}
         <div className="stack" style={{ gap: 4 }}>
