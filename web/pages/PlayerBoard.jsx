@@ -137,7 +137,7 @@ export default function PlayerBoard() {
           <div className="card-title">
             <h2>{TYPES[pool.gameType]}</h2>
             <span className="small muted">
-              {open ? `${max ? `Pick up to ${max} · tap to select` : 'Tap open ' + label + 's'}${pool.autoDraw ? ' · automatic draw when full' : ''}` : !pool.activated ? 'Waiting for activation' : pool.drawnAt ? 'Draw complete' : pool.slotCount ? 'Claims paused · waiting for the draw' : 'Waiting for the roster'}
+              {open ? `${max ? `Pick up to ${max} · tap to select` : 'Tap open ' + label + 's'}${pool.autoDraw ? ' · draws when full or at kickoff' : ''}` : !pool.activated ? 'Waiting for activation' : pool.drawnAt ? 'Draw complete' : pool.slotCount ? 'Claims paused · waiting for the draw' : 'Waiting for the roster'}
             </span>
           </div>
           <Board data={data} mode="player" selected={selected} mine={mine} onCell={onCell} />
@@ -256,7 +256,7 @@ export default function PlayerBoard() {
               <div className="small" style={{ whiteSpace: 'pre-wrap' }}>{pool.paymentInfo}</div>
             </div>
           )}
-          <p className="small dim" style={{ margin: 0 }}>{pool.drawnAt ? 'The draw is complete.' : pool.autoDraw ? 'The draw happens when the board fills or the commissioner starts the draw.' : 'The commissioner will start the draw.'} This page updates live.</p>
+          <p className="small dim" style={{ margin: 0 }}>{pool.drawnAt ? 'The draw is complete.' : pool.autoDraw ? 'The draw happens when the board fills, at kickoff, or when the commissioner starts it.' : 'The commissioner will start the draw.'} This page updates live.</p>
           <button className="btn primary block" onClick={() => setDone(null)}>Got it</button>
           <p className="small muted" style={{ margin: 0, textAlign: 'center' }}>
             Running a pool for your own group? <a href={RUN_OWN_URL}>Your first board is free.</a>

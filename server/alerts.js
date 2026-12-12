@@ -217,7 +217,7 @@ export function reminderEmail({ pool, claimed, secsLeft, to, ownerName }) {
   const manageLink = `${SITE_URL}/admin/p/${pool.slug}`;
   const subject = props ? pool.name + ' picks close soon' : `${pool.name} has ${open} open ${unit}${open === 1 ? '' : 's'}`;
   const next = props ? 'Entries lock automatically at kickoff.' : pool.auto_draw
-    ? 'Auto-draw is on, so the draw starts as soon as the last spot is claimed. You can also draw now from the board page.'
+    ? 'Auto-draw is on, so the draw starts as soon as the last spot is claimed, or at kickoff if any spots are claimed. You can also draw now from the board page.'
     : 'When you are ready, start the draw from the board page. Any open spots stay unclaimed.';
   const footer = 'GotSquares sends one reminder per board before the game.';
   const hi = ownerName ? `Hi ${ownerName},` : 'Hi,';

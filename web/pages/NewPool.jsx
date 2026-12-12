@@ -360,7 +360,7 @@ function PoolForm({ config, refresh, source, party }) {
           </div>
           {!isSheet && <label className="check">
             <input type="checkbox" checked={form.autoDraw} onChange={(e) => set('autoDraw', e.target.checked)} />
-            Draw automatically when all {unit}s are claimed
+            Draw automatically when all {unit}s are claimed or at kickoff
           </label>}
           {special ? null : halves ? (
             <div className="small muted">College basketball plays two halves, so it pays out at halftime and the final.</div>

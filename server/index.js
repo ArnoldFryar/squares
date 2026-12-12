@@ -1010,6 +1010,24 @@ async function saveGame(q, pool, ev) {
 }
 
 let polling = false;
+// Auto-draw boards also draw at kickoff when at least one spot is claimed, so a board
+// nobody is watching still plays. Open spots stay unclaimed. Boards more than 12 hours
+// past kickoff are left alone, so old undrawn boards never draw by surprise.
+async function drawAtKickoff() {
+  const { rows } = await query(`SELECT p.id, p.slug FROM pools p
+    WHERE p.auto_draw AND p.activated AND p.drawn_at IS NULL AND p.status = 'open' AND p.game_type <> 'props'
+      AND (p.game_time <= now() OR p.game_state->>'state' IN ('in', 'post'))
+      AND (p.game_time IS NULL OR p.game_time > now() - interval '12 hours')
+      AND EXISTS (SELECT 1 FROM squares s WHERE s.pool_id = p.id)`);
+  for (const { id, slug } of rows) {
+    try {
+      if (await tx((q) => applyDraw(q, id, 'auto draw at kickoff'))) notify(slug);
+    } catch (err) {
+      console.warn('[draw] kickoff', slug, err.message);
+    }
+  }
+}
+
 async function pollLive() {
   if (polling || !hasScoresKey()) return;
   polling = true;
@@ -1159,6 +1177,7 @@ const port = Number(process.env.PORT || 3000);
 initDb().then((kind) => {
   app.listen(port, () => console.log(`[squares] listening on :${port} (${kind})`));
   setInterval(pollLive, Number(process.env.POLL_MS || 30000));
+  setInterval(() => drawAtKickoff().catch((err) => console.warn('[draw] kickoff:', err.message)), Number(process.env.KICKOFF_DRAW_MS || 30000));
   pollLive();
   setInterval(() => runEmailJobs({ audit, notify }), Number(process.env.EMAIL_JOB_MS || 60000));
 });
