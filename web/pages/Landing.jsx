@@ -4,6 +4,13 @@ import { money } from '../lib.js';
 import { TopBar } from './Home.jsx';
 import { Footer } from '../components.jsx';
 
+const GAMES = [
+  { name: 'Classic Squares', icon: '🏈', demo: '/demo', summary: 'Match the last digit of each team’s score.', guide: '/how-to-play-football-squares.html' },
+  { name: 'Point Differential', icon: '📊', demo: '/demo/margin', summary: 'Draw a team and a winning margin.', guide: '/point-differential-football-pool.html' },
+  { name: 'MVP Draw', icon: '🏆', demo: '/demo/mvp', summary: 'Draw a player and root for them to win MVP.', guide: '/super-bowl-mvp-pool.html' },
+  { name: 'Prop Sheet', icon: '📝', demo: '/demo/props', summary: 'Make game predictions and earn points.', guide: '/super-bowl-prop-sheet.html' },
+];
+
 const FEATURES = [
   ['📲', 'No app for players', 'Share one link or a QR code. Players tap their squares and type a name. That\'s it.'],
   ['💵', 'Track who paid', 'Mark squares paid as money comes in. See the pot, what\'s collected and who still owes.'],
@@ -14,9 +21,9 @@ const FEATURES = [
 ];
 
 const STEPS = [
-  ['Create a board', 'Pick the game, set a price per square and choose how payouts split.'],
-  ['Share one link', 'Drop it in the group chat. Players grab squares on their phones, no app or account.'],
-  ['Live scores pick the winners', 'The numbers get drawn, and each quarter\'s winner lights up as the game plays.'],
+  ['Create a board', 'Choose a matchup and a game, then set your entry price and payouts.'],
+  ['Share one link', 'Send the link to your group chat or share one QR code for every game at your party.'],
+  ['Follow the results', 'Live scores update the boards. You confirm the MVP and grade any custom questions.'],
 ];
 
 // A small live-looking board for the hero, drawn in CSS so it stays sharp and loads instantly.
@@ -99,19 +106,35 @@ export default function Landing({ config }) {
       />
       <div className="wrap stack" style={{ gap: 28 }}>
         <section className="hero">
-          <span className="pill green">Got squares?</span>
-          <h1 className="hero-title">Run your football or basketball squares pool from one link.</h1>
-          <p className="hero-sub muted">
-            Players pick squares on their phones. Live scores fill in the winners for NFL, NBA and college games.
-          </p>
-          <div className="row" style={{ justifyContent: 'center' }}>
+          <div className="hero-intro">
+            <h1 className="hero-title">Four games. One link. <span>Game day handled.</span></h1>
+            <p className="hero-sub">Host football or basketball pools. Friends play from their phones without an account.</p>
+            <nav className="hero-games" aria-labelledby="choose-game">
+              <h2 id="choose-game">Choose Your Game</h2>
+              {GAMES.map(({ name, icon, demo, summary }) => (
+                <Link key={demo} className="hero-game" to={demo}>
+                  <span className="spread">
+                    <span className="hero-game-icon" aria-hidden="true">{icon}</span>
+                    <span className="hero-game-action">Try demo <span aria-hidden="true">→</span></span>
+                  </span>
+                  <strong>{name}</strong>
+                  <span className="small">{summary}</span>
+                </Link>
+              ))}
+            </nav>
             <Link className="btn primary" to="/signup">Create your first board free</Link>
-            <Link className="btn" to="/demo">Try a demo board</Link>
           </div>
-          <Link className="small showcase-link" to="/showcase">▶ Watch a full game play out</Link>
-          <HeroBoard />
-          <p className="small muted">Prefer paper? <a href="/football-squares-printable.html">Free printable templates</a> (100, 50 and 25 squares, basketball, numbers drawn) · <a href="/how-to-play-football-squares.html">How to play squares</a></p>
+          <div className="hero-preview">
+            <HeroBoard />
+            <Link className="small showcase-link" to="/showcase">▶ Watch a full game play out</Link>
+          </div>
         </section>
+
+        <nav className="game-guides small" aria-label="Rules and printables">
+          <strong>Rules and printables</strong>
+          {GAMES.map(({ name, guide }) => <a key={guide} href={guide}>{name}</a>)}
+          <a href="/football-squares-printable.html">Free squares templates</a>
+        </nav>
 
         <section className="steps" aria-labelledby="how-it-works">
           <h2 id="how-it-works" className="section-title">How it works</h2>
@@ -124,16 +147,6 @@ export default function Landing({ config }) {
               </li>
             ))}
           </ol>
-        </section>
-
-        <section className="card stack">
-          <h2>More games for the same party</h2>
-          <div className="small muted">Add another board and share one QR code for all your games. Try a demo or download a free printable.</div>
-          <div className="row">
-            <a className="btn" href="/point-differential-football-pool.html">Point differential</a>
-            <a className="btn" href="/super-bowl-mvp-pool.html">MVP draw</a>
-            <a className="btn" href="/super-bowl-prop-sheet.html">Prop sheet</a>
-          </div>
         </section>
 
         <section className="features">
