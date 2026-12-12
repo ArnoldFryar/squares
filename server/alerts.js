@@ -4,6 +4,8 @@
 //  - board reminders: a few hours before kickoff, the commissioner hears about a board that
 //    still has open squares.
 // Every email is recorded in email_log first, so each one goes out once even across restarts.
+// A reservation still marked 'sending' after EMAIL_STALE_MS was cut off (the app restarted mid-send),
+// so it is tried again with the same Resend idempotency key, which stops a second copy if the first got out.
 import { query } from './db.js';
 import { emailEnabled, sendEmail } from './email.js';
 import { computeResults } from './logic.js';
@@ -18,31 +20,54 @@ const REMINDER_LEAD_MS = Math.max(0, Number(process.env.REMINDER_LEAD_MS ?? 3 * 
 // Boards made right before kickoff don't need a reminder minutes later.
 const REMINDER_MIN_AGE_MS = Math.max(0, Number(process.env.REMINDER_MIN_AGE_MS ?? 3600 * 1000));
 const MAX_ATTEMPTS = 3;
+// A send never takes this long, so a 'sending' entry older than this was abandoned.
+const STALE_MS = Math.max(0, Number(process.env.EMAIL_STALE_MS ?? 10 * 60 * 1000));
+// Resend keeps idempotency keys for 24 hours; past that a retry could send a second copy, so it is left alone.
+const RECLAIM_WINDOW_HOURS = 23;
 
 export const isEmail = (v) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '').trim());
 const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const money = (cents) => `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
 
-// Reserve a send. Returns true if this caller should send it now: a new entry, or a failed one with tries left.
+// Reserve a send. Returns the Resend idempotency key if this caller should send it now, or null.
+// It sends a new entry, a failed one with tries left (as a new attempt with a new key), or one
+// abandoned mid-send by a restart (the same attempt again, with the same key).
 async function claimSend(poolId, kind, ref, recipient) {
   const { rows } = await query(
-    `INSERT INTO email_log (pool_id, kind, ref, recipient) VALUES ($1,$2,$3,$4)
-     ON CONFLICT (pool_id, kind, ref) DO UPDATE SET status='sending', attempts=email_log.attempts+1, recipient=$4
-       WHERE email_log.status='failed' AND email_log.attempts < ${MAX_ATTEMPTS}
-     RETURNING pool_id`,
-    [poolId, kind, ref, recipient],
+    `INSERT INTO email_log (pool_id, kind, ref, recipient, claimed_at) VALUES ($1,$2,$3,$4, now())
+     ON CONFLICT (pool_id, kind, ref) DO UPDATE SET status='sending', recipient=$4, claimed_at=now(),
+       attempts = CASE WHEN email_log.status='failed' THEN email_log.attempts+1 ELSE email_log.attempts END
+       WHERE (email_log.status='failed' AND email_log.attempts < ${MAX_ATTEMPTS})
+          OR (email_log.status='sending'
+              AND email_log.claimed_at <= now() - $5::bigint * interval '1 millisecond'
+              AND email_log.claimed_at > now() - interval '${RECLAIM_WINDOW_HOURS} hours')
+     RETURNING attempts`,
+    [poolId, kind, ref, recipient, STALE_MS],
   );
-  return rows.length > 0;
+  return rows.length ? `gotsquares-${poolId}-${kind}-${ref}-${rows[0].attempts}` : null;
 }
 
-async function deliver(poolId, kind, ref, message) {
+async function deliver(poolId, kind, ref, key, message) {
+  const mark = (status) => query(
+    `UPDATE email_log SET status=$4, sent_at=CASE WHEN $4='sent' THEN now() ELSE sent_at END
+     WHERE pool_id=$1 AND kind=$2 AND ref=$3`,
+    [poolId, kind, ref, status],
+  );
   try {
-    await sendEmail(message);
-    await query(`UPDATE email_log SET status='sent', sent_at=now() WHERE pool_id=$1 AND kind=$2 AND ref=$3`, [poolId, kind, ref]);
+    await sendEmail({ ...message, idempotencyKey: key });
+    await mark('sent');
     return true;
   } catch (err) {
+    if (err.status === 409 && err.code === 'invalid_idempotent_request') {
+      // Resend already took an email under this key (sent before the restart), so don't send another.
+      console.warn(`[email] ${kind} ${ref} for pool ${poolId}: already sent before a restart`);
+      await mark('sent');
+      return true;
+    }
     console.warn(`[email] ${kind} ${ref} for pool ${poolId}: ${err.message}`);
-    await query(`UPDATE email_log SET status='failed' WHERE pool_id=$1 AND kind=$2 AND ref=$3`, [poolId, kind, ref]);
+    // Resend is still working on an earlier request with this key: leave it reserved and look again later.
+    if (err.status === 409 && err.code === 'concurrent_idempotent_requests') return false;
+    await mark('failed');
     return false;
   }
 }
@@ -152,8 +177,9 @@ export async function sendWinnerEmails({ audit, notify }) {
         : sq.rows.find((s) => s.player_key === square.player_key && isEmail(s.contact))?.contact.trim();
       if (!to) continue;
       const ref = `${result.period}:${result.winner.idx}`;
-      if (!(await claimSend(pool.id, 'winner', ref, to))) continue;
-      if (await deliver(pool.id, 'winner', ref, winnerEmail({ pool, result, playerName: square.player_name, to }))) {
+      const key = await claimSend(pool.id, 'winner', ref, to);
+      if (!key) continue;
+      if (await deliver(pool.id, 'winner', ref, key, winnerEmail({ pool, result, playerName: square.player_name, to }))) {
         await audit({ query }, pool.id, 'email', 'winner_email', { period: result.period, square: result.winner.idx, player: square.player_name });
         sent = true;
       }
@@ -171,14 +197,15 @@ export async function sendBoardReminders({ audit, notify }) {
      WHERE p.activated AND p.status = 'open' AND p.drawn_at IS NULL AND p.game_time IS NOT NULL
        AND p.game_time > now() AND p.game_time <= now() + $1::bigint * interval '1 millisecond'
        AND p.created_at <= now() - $2::bigint * interval '1 millisecond'
-       AND NOT EXISTS (SELECT 1 FROM email_log e WHERE e.pool_id = p.id AND e.kind = 'reminder' AND e.status <> 'failed')`,
+       AND NOT EXISTS (SELECT 1 FROM email_log e WHERE e.pool_id = p.id AND e.kind = 'reminder' AND e.status = 'sent')`,
     [REMINDER_LEAD_MS, REMINDER_MIN_AGE_MS],
   );
   for (const pool of rows) {
     if (pool.claimed >= 100 || !isEmail(pool.owner_email)) continue;
-    if (!(await claimSend(pool.id, 'reminder', 'open-squares', pool.owner_email))) continue;
+    const key = await claimSend(pool.id, 'reminder', 'open-squares', pool.owner_email);
+    if (!key) continue;
     const message = reminderEmail({ pool, claimed: pool.claimed, secsLeft: pool.secs_left, to: pool.owner_email, ownerName: pool.owner_name });
-    if (await deliver(pool.id, 'reminder', 'open-squares', message)) {
+    if (await deliver(pool.id, 'reminder', 'open-squares', key, message)) {
       await audit({ query }, pool.id, 'email', 'reminder_email', { open: 100 - pool.claimed });
       notify(pool.slug);
     }

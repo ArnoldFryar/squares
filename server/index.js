@@ -28,10 +28,9 @@ app.post('/api/stripe/webhook', express.raw({ type: 'application/json', limit: '
   }
   if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
     const r = await settleSession(event.data.object);
-    if (r?.newlyActivated) {
-      await audit({ query }, r.poolId, 'billing', 'activated', { via: 'webhook' });
-      notify(r.slug);
-    }
+    if (r?.newlyActivated) await audit({ query }, r.poolId, 'billing', 'activated', { via: 'webhook' });
+    // A board filled before payment draws as soon as it is paid for.
+    if (r && ((await autoDrawIfFull({ query }, r.poolId)) || r.newlyActivated)) notify(r.slug);
   }
   res.json({ received: true });
 });
@@ -510,13 +509,15 @@ app.post('/api/admin/pools/:slug/checkout', async (req, res) => {
 app.post('/api/admin/pools/:slug/checkout/confirm', async (req, res) => {
   const pool = await adminPool(req, res);
   if (!pool) return;
-  if (pool.activated) return res.json({ ok: true, alreadyActive: true });
+  if (pool.activated) {
+    if (await autoDrawIfFull({ query }, pool.id)) notify(pool.slug);
+    return res.json({ ok: true, alreadyActive: true });
+  }
   try {
     const r = await confirmSession(req.body?.sessionId, pool.id);
-    if (r.newlyActivated) {
-      await audit({ query }, pool.id, 'billing', 'activated', { via: 'checkout' });
-      notify(pool.slug);
-    }
+    if (r.newlyActivated) await audit({ query }, pool.id, 'billing', 'activated', { via: 'checkout' });
+    // A board filled before payment draws as soon as it is paid for.
+    if ((await autoDrawIfFull({ query }, pool.id)) || r.newlyActivated) notify(pool.slug);
     res.json({ ok: true });
   } catch (err) {
     bad(res, err.message, 402);

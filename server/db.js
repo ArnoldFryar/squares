@@ -144,6 +144,8 @@ async function migrate() {
       sent_at TIMESTAMPTZ,
       PRIMARY KEY (pool_id, kind, ref)
     )`,
+    // When the current send was reserved, so a reservation left behind by a restart can be picked up again.
+    `ALTER TABLE email_log ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ`,
   ];
   for (const s of stmts) await impl.query(s, []);
 }
