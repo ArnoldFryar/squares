@@ -68,7 +68,9 @@ export async function settleSession(session) {
     `UPDATE pools SET activated = true, activation = 'paid' WHERE id = $1 AND activated = false RETURNING slug`,
     [poolId],
   );
-  return { poolId, newlyActivated: rows.length > 0, slug: rows[0]?.slug };
+  // A retried webhook finds the board already active; look its slug up so callers can still notify viewers.
+  const slug = rows[0]?.slug ?? (await query('SELECT slug FROM pools WHERE id = $1', [poolId])).rows[0]?.slug;
+  return { poolId, newlyActivated: rows.length > 0, slug };
 }
 
 export async function confirmSession(sessionId, poolId) {
