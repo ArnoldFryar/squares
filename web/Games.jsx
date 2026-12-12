@@ -78,7 +78,7 @@ export function Party() {
 
 export const unit = pool => pool.gameType === 'props' ? 'entry' : pool.gameType === 'squares' ? 'square' : 'slot';
 
-const choice = (option, pool) => option === 'Home' ? pool.home.name : option === 'Away' ? pool.away.name : option;
+export const choice = (option, pool) => option === 'Home' ? pool.home.name : option === 'Away' ? pool.away.name : option;
 const prompt = q => q.prompt + (q.line == null ? '' : ' · ' + q.line);
 
 export function Leaderboard({ data: { summary, pool }, tv }) {

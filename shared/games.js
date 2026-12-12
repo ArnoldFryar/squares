@@ -33,7 +33,7 @@ export function bucket(range, home, away) {
 }
 
 export function slotLabel(pool, idx) {
-  if (!pool.slotMap) return 'Slot ' + idx;
+  if (!pool.slotMap) return 'Slot ' + (idx + 1);
   const value = pool.slotMap[idx];
   if (pool.gameType === 'mvp') return value;
   if (!value) return 'Tie';

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { TYPES, assignments, template, slotLabel } from '../../shared/games.js';
-import { PropEntry, Slots } from '../Games.jsx';
+import { PropEntry, Slots, choice } from '../Games.jsx';
 import { TopBar } from './Home.jsx';
 import { Matchup } from '../components.jsx';
 
@@ -21,7 +21,7 @@ function SamplePicks() {
   const points = entry.picks.filter((p, i) => p === correct[i]).length;
   return <section className="card stack"><h2>{entry.name} · {points} of 3 correct</h2>
     <p>Chicago led 14–10 at halftime. Detroit won 24–17. The teams scored 41 points.</p>
-    {questions.map(q => <div key={q.idx}>{q.prompt} {q.line} · {q.options[correct[q.idx]]} {entry.picks[q.idx] === correct[q.idx] ? '✓' : '✕'}</div>)}
+    {questions.map(q => <div key={q.idx}>{q.prompt} {q.line} · {choice(q.options[correct[q.idx]], sample)} {entry.picks[q.idx] === correct[q.idx] ? '✓' : '✕'}</div>)}
     <span>Your total was {Math.abs(41 - entry.tiebreaker)} points away.</span>
   </section>;
 }
