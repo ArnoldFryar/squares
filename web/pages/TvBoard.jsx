@@ -1,6 +1,7 @@
 import { useParams } from 'react-router-dom';
 import { usePool, money, shareUrl } from '../lib.js';
 import { Board, DrawTimestamp, StatusPill, Spinner, teamColor } from '../components.jsx';
+import { AnnouncementCard } from '../announcements.jsx';
 
 export default function TvBoard() {
   const { slug } = useParams();
@@ -19,6 +20,7 @@ export function TvBoardView({ data, qrSrc, boardUrl, demo = false }) {
         <div className="row"><StatusPill status={pool.status} /><span className="muted">{g?.detail}</span></div>
         <h1 style={{ fontSize: 'clamp(22px, 2.2vw, 34px)' }}>{pool.name}</h1>
         <DrawTimestamp drawnAt={pool.drawnAt} />
+        {pool.announcement && <AnnouncementCard announcement={pool.announcement} tv />}
         <div className="card">
           {[pool.away, pool.home].map((t, i) => (
             <div key={i} className="spread" style={{ padding: '6px 0' }}>

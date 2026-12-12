@@ -13,6 +13,10 @@ const MAX_AGE_S = 60 * 60 * 24 * 30;
 
 const sign = (payload) => crypto.createHmac('sha256', secret).update(payload).digest('base64url');
 
+// Signed tokens for links in emails (such as unsubscribe), so they can't be guessed.
+export const signValue = (value) => sign(`v1:${value}`).slice(0, 32);
+export const checkSigned = (value, token) => safeEqual(signValue(value), String(token || ''));
+
 function safeEqual(a, b) {
   const ab = Buffer.from(String(a));
   const bb = Buffer.from(String(b));

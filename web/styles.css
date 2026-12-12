@@ -389,3 +389,23 @@ html, body { overflow-x: hidden; }
 .free-board .stats { grid-template-columns: 1fr; }
 .result .amt.brag { font-size: 20px; }
 .result .share-win { justify-self: start; margin-top: 4px; }
+
+/* Commissioner announcements */
+.announcement { position: relative; display: flex; gap: 12px; align-items: flex-start; padding: 14px 44px 14px 14px; border-radius: var(--radius); border: 1px solid #1d5c37; background: linear-gradient(135deg, rgba(34, 197, 94, 0.12) 0%, rgba(19, 28, 47, 0.9) 55%), var(--panel); box-shadow: inset 3px 0 0 var(--green), 0 8px 24px rgba(34, 197, 94, 0.08); animation: announce-in 0.35s ease-out; }
+.announcement-icon { flex: none; width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-size: 19px; background: rgba(34, 197, 94, 0.14); border: 1px solid #1d5c37; }
+.announcement-body { min-width: 0; display: grid; gap: 4px; }
+.announcement-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.announcement-tag { font-size: 10px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: #86efac; border: 1px solid #1d5c37; background: #0d2a1a; border-radius: 999px; padding: 1px 8px; }
+.announcement-text { font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.announcement-actions { margin-top: 8px; gap: 8px; justify-content: space-between; }
+.announcement-buttons { display: flex; gap: 6px; }
+.announcement-close { position: absolute; top: 8px; right: 8px; width: 32px; height: 32px; border-radius: 8px; border: 0; background: transparent; color: var(--muted); cursor: pointer; font-size: 14px; }
+.announcement-close:hover { background: var(--panel-2); color: var(--text); }
+.tv-announcement { padding-right: 14px; }
+.tv-announcement .announcement-text { font-size: clamp(15px, 1.3vw, 22px); }
+@keyframes announce-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.quick-picks { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { max-width: 100%; white-space: normal; line-height: 1.35; border: 1px solid var(--line-2); background: var(--bg); color: var(--muted); border-radius: 999px; padding: 7px 12px; font-size: 13px; cursor: pointer; text-align: left; }
+.chip:hover { border-color: var(--green); color: var(--text); }
+@media (prefers-reduced-motion: reduce) { .announcement { animation: none; } }
+@media print { .announcement { display: none; } }

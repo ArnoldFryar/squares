@@ -9,6 +9,7 @@
 import { query } from './db.js';
 import { emailEnabled, sendEmail } from './email.js';
 import { computeResults } from './logic.js';
+import { signValue } from './auth.js';
 
 const SITE_URL = (process.env.SITE_URL || 'https://www.gotsquares.com').replace(/\/$/, '');
 // Wait for a score to sit unchanged this long before emailing, so quick corrections don't email the wrong person.
@@ -32,7 +33,7 @@ const money = (cents) => `$${(cents / 100).toFixed(cents % 100 ? 2 : 0)}`;
 // Reserve a send. Returns the Resend idempotency key if this caller should send it now, or null.
 // It sends a new entry, a failed one with tries left (as a new attempt with a new key), or one
 // abandoned mid-send by a restart (the same attempt again, with the same key).
-async function claimSend(poolId, kind, ref, recipient) {
+export async function claimSend(poolId, kind, ref, recipient) {
   const { rows } = await query(
     `INSERT INTO email_log (pool_id, kind, ref, recipient, claimed_at) VALUES ($1,$2,$3,$4, now())
      ON CONFLICT (pool_id, kind, ref) DO UPDATE SET status='sending', recipient=$4, claimed_at=now(),
@@ -47,7 +48,7 @@ async function claimSend(poolId, kind, ref, recipient) {
   return rows.length ? `gotsquares-${poolId}-${kind}-${ref}-${rows[0].attempts}` : null;
 }
 
-async function deliver(poolId, kind, ref, key, message) {
+export async function deliver(poolId, kind, ref, key, message) {
   const mark = (status) => query(
     `UPDATE email_log SET status=$4, sent_at=CASE WHEN $4='sent' THEN now() ELSE sent_at END
      WHERE pool_id=$1 AND kind=$2 AND ref=$3`,
@@ -83,7 +84,7 @@ export function winnerEmail({ pool, result, playerName, to }) {
   const score = `${pool.away_team} ${result.score.away}, ${pool.home_team} ${result.score.home}`;
   const payout = pool.price_cents > 0 && result.amount > 0 ? money(result.amount) : null;
   const subject = `You're the ${result.label} winner in ${pool.name}`;
-  const footer = 'You left this address when you claimed a square on GotSquares. We only email you when one of your squares wins.';
+  const footer = 'You left this address when you claimed a square on GotSquares.';
   const lines = [
     `Hi ${playerName},`,
     `Your square is the ${result.label} winner in ${pool.name}.`,
@@ -106,6 +107,94 @@ export function winnerEmail({ pool, result, playerName, to }) {
       esc(footer),
     ),
   };
+}
+
+// The commissioner's message, kept as plain text: escaped for HTML, with line breaks kept.
+const paragraphsOf = (text) => String(text).split(/\n{2,}/).map((p) => esc(p).replace(/\n/g, '<br>'));
+
+export function announcementEmail({ pool, body, author, to, unsubscribeUrl, oneClickUrl = unsubscribeUrl }) {
+  const link = `${SITE_URL}/p/${pool.slug}`;
+  const from = author || 'The commissioner';
+  const subject = `Update from ${pool.name}`;
+  const footer = `You're getting this because you asked for updates when you claimed a square in ${pool.name}. Replies go to the commissioner.`;
+  return {
+    to,
+    subject,
+    text: `${from} posted an update on ${pool.name}:\n\n${body}\n\nSee the board:\n${link}\n\n${footer}\nStop updates from this board: ${unsubscribeUrl}\n`,
+    html: page(
+      [
+        `<b>${esc(from)}</b> posted an update on <b>${esc(pool.name)}</b>:`,
+        `<span style="display:block;border-left:3px solid #22c55e;padding:4px 0 4px 12px">${paragraphsOf(body).join('<br><br>')}</span>`,
+        `<a href="${esc(link)}" style="color:#15803d;font-weight:700">See the board</a>`,
+      ],
+      `${esc(footer)} <a href="${esc(unsubscribeUrl)}" style="color:#64748b">Stop updates from this board</a>.`,
+    ),
+    headers: {
+      'List-Unsubscribe': `<${oneClickUrl}>`,
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    },
+  };
+}
+
+// Pace sends to stay under the email provider's rate limit.
+const SEND_GAP_MS = Math.max(0, Number(process.env.ANNOUNCE_SEND_GAP_MS ?? 600));
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export const unsubValue = (poolId, key) => `unsub:${poolId}:${key}`;
+export function unsubscribeLinks(pool, key) {
+  const q = `k=${encodeURIComponent(key)}&t=${signValue(unsubValue(pool.id, key))}`;
+  return { page: `${SITE_URL}/p/${pool.slug}/unsubscribe?${q}`, oneClick: `${SITE_URL}/api/pools/${pool.slug}/unsubscribe?${q}` };
+}
+
+// Emails one announcement to every player who opted in, once per player, with replies to the
+// commissioner. Safe to run again: players already emailed are skipped, so a send cut off by a
+// restart resumes where it stopped.
+export async function sendAnnouncementEmails({ announcementId, audit, notify }) {
+  const { rows: found } = await query(
+    `SELECT a.*, p.slug, p.name AS pool_name, u.email AS owner_email FROM announcements a
+     JOIN pools p ON p.id = a.pool_id LEFT JOIN users u ON u.id = p.owner_id WHERE a.id = $1`,
+    [announcementId],
+  );
+  const a = found[0];
+  if (!a || !a.email_pending) return 0;
+  const pool = { id: a.pool_id, slug: a.slug, name: a.pool_name };
+  const { rows } = await query(
+    `SELECT DISTINCT ON (player_key) player_key, player_name, TRIM(contact) AS contact FROM squares
+     WHERE pool_id = $1 AND updates_ok ORDER BY player_key, claimed_at DESC`,
+    [pool.id],
+  );
+  const recipients = rows.filter((r) => isEmail(r.contact));
+  for (const r of recipients) {
+    const ref = `${announcementId}:${r.player_key}`;
+    const key = await claimSend(pool.id, 'announcement', ref, r.contact);
+    if (!key) continue;
+    const links = unsubscribeLinks(pool, r.player_key);
+    const message = {
+      ...announcementEmail({ pool, body: a.body, author: a.author, to: r.contact, unsubscribeUrl: links.page, oneClickUrl: links.oneClick }),
+      replyTo: isEmail(a.owner_email) ? a.owner_email : undefined,
+    };
+    await deliver(pool.id, 'announcement', ref, key, message);
+    if (SEND_GAP_MS) await pause(SEND_GAP_MS);
+  }
+  const { rows: tally } = await query(
+    `SELECT COUNT(*)::int AS n FROM email_log WHERE pool_id = $1 AND kind = 'announcement' AND ref LIKE $2 AND status = 'sent'`,
+    [pool.id, `${announcementId}:%`],
+  );
+  const sent = tally[0].n;
+  await query('UPDATE announcements SET emailed = $2, email_pending = false WHERE id = $1', [announcementId, sent]);
+  await audit({ query }, pool.id, 'email', 'announcement_email', { sent, total: recipients.length });
+  notify(pool.slug);
+  return sent;
+}
+
+// Picks up emailed announcements a restart cut off partway through.
+export async function resumeAnnouncementEmails(deps) {
+  const { rows } = await query(
+    `SELECT id FROM announcements WHERE email_pending
+       AND created_at <= now() - $1::bigint * interval '1 millisecond' AND created_at > now() - interval '${RECLAIM_WINDOW_HOURS} hours'`,
+    [STALE_MS],
+  );
+  for (const { id } of rows) await sendAnnouncementEmails({ announcementId: id, ...deps });
 }
 
 const hoursText = (secs) => {
@@ -219,6 +308,7 @@ export async function runEmailJobs(deps) {
   try {
     await sendWinnerEmails(deps).catch((err) => console.warn('[email] winners:', err.message));
     await sendBoardReminders(deps).catch((err) => console.warn('[email] reminders:', err.message));
+    await resumeAnnouncementEmails(deps).catch((err) => console.warn('[email] announcements:', err.message));
   } finally {
     running = false;
   }
