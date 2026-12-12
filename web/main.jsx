@@ -16,6 +16,7 @@ import ManagePool from './pages/ManagePool.jsx';
 import PlayerBoard from './pages/PlayerBoard.jsx';
 import TvBoard from './pages/TvBoard.jsx';
 import Legal from './pages/Legal.jsx';
+import { Unsubscribe } from './announcements.jsx';
 
 const loadConfig = () => api('/api/config').catch(() => ({ leagues: [], billing: {}, user: null }));
 
@@ -46,6 +47,7 @@ function App({ initialConfig }) {
       <Route path="/refunds" element={<Legal config={config} />} />
       <Route path="/p/:slug" element={<PlayerBoard />} />
       <Route path="/p/:slug/tv" element={<TvBoard />} />
+      <Route path="/p/:slug/unsubscribe" element={<Unsubscribe />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

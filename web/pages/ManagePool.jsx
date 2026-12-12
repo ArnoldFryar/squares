@@ -6,6 +6,7 @@ import { TopBar } from './Home.jsx';
 
 import { PERIOD_LABELS, SCORING_FORMATS, periodsFor } from '../../shared/scoring.js';
 import BulkAdd from './BulkAdd.jsx';
+import { AnnouncementCard, AnnounceModal } from '../announcements.jsx';
 
 export default function ManagePool({ config, refresh }) {
   const { slug } = useParams();
@@ -18,6 +19,7 @@ export default function ManagePool({ config, refresh }) {
   const [confirm, setConfirm] = useState(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [announceOpen, setAnnounceOpen] = useState(false);
   const [toast, setToast] = useState('');
   const clearToast = useCallback(() => setToast(''), []);
   const [paying, setPaying] = useState(false);
@@ -128,6 +130,7 @@ export default function ManagePool({ config, refresh }) {
             </div>
             <div className="row no-print">
               {pool.activated ? primary : null}
+              <button className="btn" onClick={() => setAnnounceOpen(true)}>📣 Announce</button>
               <Link className="btn" to={`/admin/new?rematch=${encodeURIComponent(slug)}`}>Rematch</Link>
             </div>
           </div>
@@ -136,6 +139,27 @@ export default function ManagePool({ config, refresh }) {
           )}
           <Matchup pool={pool} compact />
         </div>
+
+        {pool.announcement && (
+          <AnnouncementCard
+            announcement={pool.announcement}
+            actions={
+              <>
+                <span className="small dim">
+                  Pinned for players
+                  {(() => {
+                    const h = data.announcements?.history?.find((x) => x.id === pool.announcement.id);
+                    return h?.emailed ? ` · emailed to ${h.emailed}` : '';
+                  })()}
+                </span>
+                <span className="announcement-buttons">
+                  <button className="btn sm" onClick={() => setAnnounceOpen(true)}>Replace</button>
+                  <button className="btn ghost sm" onClick={() => run(() => api(`${base}/announcements`, { method: 'DELETE' }), 'Announcement removed')}>Remove</button>
+                </span>
+              </>
+            }
+          />
+        )}
 
         {!pool.activated && (
           <div className="card activate">
@@ -228,6 +252,7 @@ export default function ManagePool({ config, refresh }) {
           }}
         />
       )}
+      {announceOpen && <AnnounceModal data={data} base={base} run={run} config={config} onClose={() => setAnnounceOpen(false)} />}
       {cell && <CellModal cell={cell} data={data} base={base} run={run} onClose={() => setCell(null)} />}
       {shareOpen && <ShareModal pool={pool} onClose={() => setShareOpen(false)} onToast={setToast} onPrint={() => { setShareOpen(false); setTab('board'); setTimeout(() => window.print(), 250); }} />}
       {confirm && (
@@ -570,6 +595,10 @@ function describe(a) {
     case 'activated': return 'Board activated (payment received)';
     case 'winner_email': return `Emailed ${d.player} about winning ${PERIOD_LABELS[d.period] || d.period}`;
     case 'reminder_email': return `Emailed you a reminder (${d.open} squares open)`;
+    case 'announcement': return `Posted an announcement${d.email ? ' and started emailing it' : ''}`;
+    case 'announcement_email': return `Emailed the announcement to ${d.sent} of ${d.total} player${d.total === 1 ? '' : 's'}`;
+    case 'announcement_cleared': return 'Removed the announcement';
+    case 'unsubscribe': return `${d.player} stopped announcement emails`;
     default: return a.action;
   }
 }

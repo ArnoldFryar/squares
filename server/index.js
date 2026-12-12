@@ -6,14 +6,14 @@ import { EventEmitter } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import QRCode from 'qrcode';
 import { initDb, query, tx } from './db.js';
-import { loadUser, requireUser, requireOwner, setSession, clearSession, hashPassword, verifyPassword, normEmail, validEmail, isOwnerEmail, rateLimit, makeResetToken, readResetToken } from './auth.js';
+import { loadUser, requireUser, requireOwner, setSession, clearSession, hashPassword, verifyPassword, normEmail, validEmail, isOwnerEmail, rateLimit, makeResetToken, readResetToken, signValue, checkSigned } from './auth.js';
 import { emailEnabled, sendEmail } from './email.js';
 import { billing, freeBoardsLeft, activationForNewPool, createCheckout, confirmSession, settleSession, parseWebhook } from './billing.js';
 import { LEAGUES, listGames, fetchEvent, hasScoresKey } from './scores.js';
 import { newDraw, computeResults, slugify, playerKey, hashToken } from './logic.js';
 import { SCORING_FORMATS, defaultPayouts, periodsFor } from '../shared/scoring.js';
 import { captureSignupSource, clearSignupSource, readSignupSource } from './signup-source.js';
-import { runEmailJobs } from './alerts.js';
+import { runEmailJobs, sendAnnouncementEmails, isEmail } from './alerts.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -46,6 +46,12 @@ const notify = (slug) => bus.emit('change', slug);
 const STATUSES = ['open', 'locked', 'live', 'final'];
 const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
 const cleanText = (v, max = 60) => String(v ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, max);
+// Like cleanText, but keeps line breaks (at most one blank line in a row).
+const cleanMessage = (v, max = 500) => String(v ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f]/g, '')
+  .replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, max);
+const ANNOUNCE_MAX = 500;
+// Emailed announcements allowed per board per day, so update emails stay rare enough to be read.
+const ANNOUNCE_EMAILS_PER_DAY = 3;
 
 async function audit(q, poolId, actor, action, detail = null) {
   await q.query('INSERT INTO audit (pool_id, actor, action, detail) VALUES ($1,$2,$3,$4::jsonb)', [
@@ -84,10 +90,12 @@ async function getPool(slug) {
 }
 
 async function loadPoolBundle(pool, { admin = false } = {}) {
-  const [sq, sc] = await Promise.all([
+  const [sq, sc, an] = await Promise.all([
     query('SELECT * FROM squares WHERE pool_id = $1 ORDER BY idx', [pool.id]),
     query('SELECT * FROM scores WHERE pool_id = $1', [pool.id]),
+    query('SELECT * FROM announcements WHERE pool_id = $1 ORDER BY created_at DESC, id DESC LIMIT 10', [pool.id]),
   ]);
+  const active = an.rows.find((a) => !a.cleared_at);
   const squares = sq.rows;
   const summary = computeResults(pool, squares, sc.rows);
   const out = {
@@ -116,6 +124,7 @@ async function loadPoolBundle(pool, { admin = false } = {}) {
       activated: pool.activated,
       activation: pool.activation,
       autoDraw: pool.auto_draw,
+      announcement: active ? { id: active.id, body: active.body, author: active.author, at: active.created_at } : null,
       ...(admin ? { emailWinners: pool.email_winners } : {}),
     },
     squares: squares.map((s) =>
@@ -137,6 +146,12 @@ async function loadPoolBundle(pool, { admin = false } = {}) {
       players.set(s.player_key, p);
     }
     out.players = [...players.values()].sort((a, b) => a.name.localeCompare(b.name));
+    const subscribed = new Set(squares.filter((s) => s.updates_ok && isEmail(s.contact)).map((s) => s.player_key));
+    out.announcements = {
+      subscribers: subscribed.size,
+      emailsLeftToday: Math.max(0, ANNOUNCE_EMAILS_PER_DAY - (await emailedAnnouncementsToday(pool.id))),
+      history: an.rows.map((a) => ({ id: a.id, body: a.body, at: a.created_at, emailed: a.emailed, cleared: !!a.cleared_at })),
+    };
   }
   return out;
 }
@@ -197,9 +212,40 @@ app.get('/api/pools/:slug/qr.svg', async (req, res) => {
   res.type('image/svg+xml').send(svg);
 });
 
+async function emailedAnnouncementsToday(poolId) {
+  const { rows } = await query(
+    `SELECT COUNT(*)::int AS n FROM audit WHERE pool_id = $1 AND action = 'announcement'
+       AND (detail->>'email')::boolean AND at > now() - interval '24 hours'`,
+    [poolId],
+  );
+  return rows[0].n;
+}
+
+const unsubValue = (poolId, key) => `unsub:${poolId}:${key}`;
+function unsubscribeLinks(pool, key) {
+  const q = `k=${encodeURIComponent(key)}&t=${signValue(unsubValue(pool.id, key))}`;
+  return { page: `${SITE_URL}/p/${pool.slug}/unsubscribe?${q}`, oneClick: `${SITE_URL}/api/pools/${pool.slug}/unsubscribe?${q}` };
+}
+
+// Stops commissioner update emails for one player on one board. Works from the email's
+// unsubscribe page and from mail apps' one-click unsubscribe (which posts to the same URL).
+app.post('/api/pools/:slug/unsubscribe', express.urlencoded({ extended: false, limit: '2kb' }), async (req, res) => {
+  const key = String(req.query.k ?? req.body?.k ?? '');
+  const token = String(req.query.t ?? req.body?.t ?? '');
+  const pool = await getPool(req.params.slug);
+  if (!pool || !key || !checkSigned(unsubValue(pool.id, key), token)) return bad(res, 'This unsubscribe link is not valid.', 400);
+  const { rows } = await query(
+    'UPDATE squares SET updates_ok = false WHERE pool_id = $1 AND player_key = $2 AND updates_ok RETURNING player_name',
+    [pool.id, key],
+  );
+  if (rows.length) await audit({ query }, pool.id, rows[0].player_name, 'unsubscribe', { player: rows[0].player_name });
+  res.json({ ok: true, pool: pool.name });
+});
+
 app.post('/api/pools/:slug/claim', async (req, res) => {
   const name = cleanText(req.body?.name, 40);
   const contact = cleanText(req.body?.contact, 80);
+  const updatesOk = req.body?.updates === true && isEmail(contact);
   const indices = [...new Set((req.body?.indices || []).map(Number))].filter((n) => Number.isInteger(n) && n >= 0 && n < 100);
   if (!name) return bad(res, 'Enter your name');
   if (!indices.length) return bad(res, 'Pick at least one square');
@@ -227,11 +273,13 @@ app.post('/api/pools/:slug/claim', async (req, res) => {
       for (const idx of indices) {
         const token = crypto.randomBytes(16).toString('base64url');
         await q.query(
-          'INSERT INTO squares (pool_id, idx, player_name, player_key, contact, claim_token) VALUES ($1,$2,$3,$4,$5,$6)',
-          [pool.id, idx, name, key, contact, hashToken(token)],
+          'INSERT INTO squares (pool_id, idx, player_name, player_key, contact, claim_token, updates_ok) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+          [pool.id, idx, name, key, contact, hashToken(token), updatesOk],
         );
         out.push({ idx, token });
       }
+      // Opting in (or out) on a new claim applies to all of this player's squares on the board.
+      if (contact) await q.query('UPDATE squares SET updates_ok = $3 WHERE pool_id = $1 AND player_key = $2', [pool.id, key, updatesOk]);
       await audit(q, pool.id, name, 'claim', { squares: indices });
       await autoDrawIfFull(q, pool.id);
       return out;
@@ -731,6 +779,43 @@ app.delete('/api/admin/pools/:slug/scores/:period', async (req, res) => {
   if (!periodsFor(pool.league, pool.scoring_format).includes(req.params.period)) return bad(res, 'Bad period');
   await query('DELETE FROM scores WHERE pool_id=$1 AND period=$2', [pool.id, req.params.period]);
   await audit({ query }, pool.id, 'commissioner', 'score_cleared', { period: req.params.period });
+  notify(pool.slug);
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/pools/:slug/announcements', async (req, res) => {
+  const pool = await adminPool(req, res);
+  if (!pool) return;
+  if (!rateLimit(req, 'announce', 20, 60 * 60 * 1000)) return bad(res, 'Too many announcements. Try again in a bit.', 429);
+  const body = cleanMessage(req.body?.body, ANNOUNCE_MAX);
+  if (!body) return bad(res, 'Write a message first');
+  const wantsEmail = req.body?.email === true;
+  if (wantsEmail && !emailEnabled()) return bad(res, 'Email is not set up on this server yet. Post without email.', 503);
+  if (wantsEmail && (await emailedAnnouncementsToday(pool.id)) >= ANNOUNCE_EMAILS_PER_DAY) {
+    return bad(res, `You can email up to ${ANNOUNCE_EMAILS_PER_DAY} announcements a day on one board. Post this one without email, or send it tomorrow.`, 429);
+  }
+  const author = cleanText(req.user.name, 60);
+  const created = await tx(async (q) => {
+    await q.query('UPDATE announcements SET cleared_at = now() WHERE pool_id = $1 AND cleared_at IS NULL', [pool.id]);
+    const { rows } = await q.query('INSERT INTO announcements (pool_id, body, author) VALUES ($1,$2,$3) RETURNING id', [pool.id, body, author]);
+    await audit(q, pool.id, 'commissioner', 'announcement', { email: wantsEmail, chars: body.length });
+    return rows[0];
+  });
+  notify(pool.slug);
+  res.json({ ok: true, id: created.id });
+  if (wantsEmail) {
+    sendAnnouncementEmails({
+      pool, announcementId: created.id, body, author, replyTo: req.user.email,
+      unsubscribeLinks: (key) => unsubscribeLinks(pool, key), audit, notify,
+    }).catch((err) => console.warn(`[announce] ${pool.slug}: ${err.message}`));
+  }
+});
+
+app.delete('/api/admin/pools/:slug/announcements', async (req, res) => {
+  const pool = await adminPool(req, res);
+  if (!pool) return;
+  const { rows } = await query('UPDATE announcements SET cleared_at = now() WHERE pool_id = $1 AND cleared_at IS NULL RETURNING id', [pool.id]);
+  if (rows.length) await audit({ query }, pool.id, 'commissioner', 'announcement_cleared', null);
   notify(pool.slug);
   res.json({ ok: true });
 });

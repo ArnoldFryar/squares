@@ -2,6 +2,7 @@ import { useMemo, useState, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api, usePool, money, fmtTime, getClaims, saveClaims, getProfile, saveProfile, shareLink } from '../lib.js';
 import { Board, Matchup, Results, StatusPill, Modal, Toast, Spinner, Legend, Footer, DrawTimestamp, DrawVerification, RunYourOwn, RUN_OWN_URL } from '../components.jsx';
+import { AnnouncementCard, useDismissed } from '../announcements.jsx';
 
 export default function PlayerBoard() {
   const { slug } = useParams();
@@ -12,6 +13,7 @@ export default function PlayerBoard() {
   const [done, setDone] = useState(null);
   const [toast, setToast] = useState('');
   const clearToast = useCallback(() => setToast(''), []);
+  const [hideAnnouncement, dismissAnnouncement] = useDismissed(slug, data?.pool?.announcement?.id);
 
   const taken = useMemo(() => new Set((data?.squares || []).map((s) => s.idx)), [data]);
   // Drop stale local claims (released or reassigned by the commissioner).
@@ -109,6 +111,10 @@ export default function PlayerBoard() {
           </div>
           <Matchup pool={pool} />
         </div>
+
+        {pool.announcement && !hideAnnouncement && (
+          <AnnouncementCard announcement={pool.announcement} onDismiss={dismissAnnouncement} />
+        )}
 
         {!pool.activated && (
           <div className="card small" style={{ borderColor: '#6b4f00', background: '#221a03', color: '#fde68a' }}>
@@ -211,9 +217,9 @@ export default function PlayerBoard() {
           pool={pool}
           count={selected.size}
           onClose={() => setSheet(false)}
-          onSubmit={async (name, contact) => {
-            const res = await api(`/api/pools/${slug}/claim`, { method: 'POST', body: { name, contact, indices: [...selected] } });
-            saveProfile({ name, contact });
+          onSubmit={async (name, contact, updates) => {
+            const res = await api(`/api/pools/${slug}/claim`, { method: 'POST', body: { name, contact, updates, indices: [...selected] } });
+            saveProfile({ name, contact, updates });
             const next = [...claims.filter((c) => !res.claims.some((x) => x.idx === c.idx)), ...res.claims.map((c) => ({ ...c, name }))];
             setClaims(next);
             saveClaims(slug, next);
@@ -257,6 +263,8 @@ function ClaimSheet({ pool, count, onClose, onSubmit, onConflict }) {
   const profile = getProfile();
   const [name, setName] = useState(profile.name || '');
   const [contact, setContact] = useState(profile.contact || '');
+  const [updates, setUpdates] = useState(profile.updates !== false);
+  const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.trim());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const submit = async (e) => {
@@ -264,7 +272,7 @@ function ClaimSheet({ pool, count, onClose, onSubmit, onConflict }) {
     setBusy(true);
     setErr('');
     try {
-      await onSubmit(name.trim(), contact.trim());
+      await onSubmit(name.trim(), contact.trim(), isEmail && updates);
     } catch (ex) {
       setErr(ex.message);
       if (ex.status === 409) onConflict();
@@ -289,6 +297,12 @@ function ClaimSheet({ pool, count, onClose, onSubmit, onConflict }) {
           Email or phone (optional, only the commissioner sees it)
           <input value={contact} onChange={(e) => setContact(e.target.value)} maxLength={80} placeholder="Add an email to hear if you win" />
         </label>
+        {isEmail && (
+          <label className="check small" style={{ fontWeight: 500 }}>
+            <input type="checkbox" checked={updates} onChange={(e) => setUpdates(e.target.checked)} />
+            Also email me announcements from the commissioner about this board
+          </label>
+        )}
         {err && <div className="error">{err}</div>}
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" className="btn ghost" onClick={onClose}>Cancel</button>

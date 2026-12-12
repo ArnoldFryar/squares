@@ -144,6 +144,18 @@ async function migrate() {
       sent_at TIMESTAMPTZ,
       PRIMARY KEY (pool_id, kind, ref)
     )`,
+    // Players opt in to commissioner update emails when they claim.
+    `ALTER TABLE squares ADD COLUMN IF NOT EXISTS updates_ok BOOLEAN NOT NULL DEFAULT false`,
+    `CREATE TABLE IF NOT EXISTS announcements (
+      id SERIAL PRIMARY KEY,
+      pool_id INTEGER NOT NULL REFERENCES pools(id) ON DELETE CASCADE,
+      body TEXT NOT NULL,
+      author TEXT NOT NULL DEFAULT '',
+      emailed INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      cleared_at TIMESTAMPTZ
+    )`,
+    `CREATE INDEX IF NOT EXISTS announcements_pool_idx ON announcements(pool_id, created_at DESC)`,
   ];
   for (const s of stmts) await impl.query(s, []);
 }
