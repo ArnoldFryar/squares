@@ -30,7 +30,7 @@ app.post('/api/stripe/webhook', express.raw({ type: 'application/json', limit: '
     const r = await settleSession(event.data.object);
     if (r?.newlyActivated) await audit({ query }, r.poolId, 'billing', 'activated', { via: 'webhook' });
     // A board filled before payment draws as soon as it is paid for.
-    if (r && ((await autoDrawIfFull({ query }, r.poolId)) || r.newlyActivated)) notify(r.slug);
+    if (r?.slug && ((await autoDrawIfFull({ query }, r.poolId)) || r.newlyActivated)) notify(r.slug);
   }
   res.json({ received: true });
 });

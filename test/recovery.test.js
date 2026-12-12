@@ -52,7 +52,7 @@ async function startApp(t, { dir, env, imports = [] }) {
     return { status: response.status, body: await response.json(), cookie: response.headers.getSetCookie()[0]?.split(';')[0] };
   };
   const post = (path, body, cookie) => request(path, { method: 'POST', body, cookie });
-  return { request, post, stop, state };
+  return { base, request, post, stop, state };
 }
 
 const until = async (check, label, state) => {
@@ -67,10 +67,8 @@ test('a board filled before payment auto-draws once the payment comes through', 
   const dir = await mkdtemp(join(tmpdir(), 'gotsquares-paid-draw-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const webhookSecret = 'whsec_local_test_secret';
-  const { request, post, state } = await startApp(t, {
-    dir,
-    env: { STRIPE_SECRET_KEY: 'sk_test_no_external_checkout', STRIPE_WEBHOOK_SECRET: webhookSecret, FREE_BOARDS: '0', RESEND_API_KEY: '' },
-  });
+  const env = { STRIPE_SECRET_KEY: 'sk_test_no_external_checkout', STRIPE_WEBHOOK_SECRET: webhookSecret, FREE_BOARDS: '0', RESEND_API_KEY: '' };
+  const { request, post, stop, state } = await startApp(t, { dir, env });
   const commissioner = await post('/api/auth/signup', { email: 'commissioner@example.test', password: 'paid-draw-test-pass' });
   assert.equal(commissioner.status, 200);
   const { cookie } = commissioner;
@@ -110,6 +108,33 @@ test('a board filled before payment auto-draws once the payment comes through', 
   const after = (await request(admin, { cookie })).body;
   assert.deepEqual(after.pool.rowDigits, data.pool.rowDigits);
   assert.equal(after.audit.filter((a) => a.action === 'draw_numbers').length, 1);
+
+  // The app restarts after the payment activated the board but before it drew. Stripe's retry
+  // draws it, and boards open in a browser hear about the change.
+  await stop();
+  const { PGlite } = await import('@electric-sql/pglite');
+  const db = new PGlite(join(dir, 'squares-db'));
+  await db.query(`UPDATE pools SET drawn_at = NULL, row_digits = NULL, col_digits = NULL, draw_seed = NULL, status = 'open' WHERE id = 1`);
+  await db.close();
+  const restarted = await startApp(t, { dir, env });
+  const stream = await fetch(`${restarted.base}/api/pools/${created.body.slug}/stream`);
+  const reader = stream.body.getReader();
+  let seen = '';
+  const changed = (async () => {
+    while (!seen.includes('event: change')) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      seen += new TextDecoder().decode(value);
+    }
+  })();
+  await wait(200);
+  const retry = await restarted.request('/api/stripe/webhook', { method: 'POST', raw: payload, headers: { 'stripe-signature': `t=${ts},v1=${sig}` } });
+  assert.equal(retry.status, 200);
+  await Promise.race([changed, wait(5000)]);
+  await reader.cancel();
+  assert.match(seen, /event: change/, 'board viewers are told the board changed');
+  const redrawn = (await restarted.request(admin, { cookie })).body;
+  assert.equal(redrawn.pool.rowDigits.length, 10);
 });
 
 test('winner emails cut off by a restart go out once after it', { timeout: 90_000 }, async (t) => {
