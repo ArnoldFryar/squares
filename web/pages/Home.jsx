@@ -102,9 +102,9 @@ export default function Home({ config }) {
                       <h2 style={{ marginBottom: 6 }}>{p.name}</h2>
                       {p.ownerEmail && <div className="tiny muted" style={{ marginBottom: 6 }}>{p.ownerEmail}</div>}
                       <div className="row small">
-                        <span className="pill gray" style={{ borderColor: teamColor(p.away, '#475569'), textTransform: 'none' }}>{p.away.abbr}</span>
+                        <span className="pill gray team-pill"><i style={{ background: teamColor(p.away, '#475569') }} />{p.away.abbr}</span>
                         <span className="muted">@</span>
-                        <span className="pill gray" style={{ borderColor: teamColor(p.home, '#475569'), textTransform: 'none' }}>{p.home.abbr}</span>
+                        <span className="pill gray team-pill"><i style={{ background: teamColor(p.home, '#475569') }} />{p.home.abbr}</span>
                         {p.game && p.game.state !== 'pre' && (
                           <span className="num muted">
                             {p.game.away}–{p.game.home} · {p.game.detail}

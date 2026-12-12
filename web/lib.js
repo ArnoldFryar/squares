@@ -52,6 +52,7 @@ export const STATUS_META = {
   locked: { label: 'Locked', tone: 'blue', hint: 'Board is locked' },
   live: { label: 'Live', tone: 'red', hint: 'Game in progress' },
   final: { label: 'Final', tone: 'gray', hint: 'Game over' },
+  expired: { label: 'Expired', tone: 'gray', hint: 'The game ended before the draw' },
 };
 
 // Loads a pool and keeps it fresh with server-sent events.

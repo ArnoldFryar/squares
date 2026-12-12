@@ -499,3 +499,20 @@ input:disabled { opacity: .75; cursor: default; }
   .score-editor td:last-child { display: flex; gap: 8px; }
   .score-editor .btn { flex: 1; }
 }
+
+/* Team pills: neutral pill with a team-color dot, so dark team colors stay visible. */
+.team-pill { text-transform: none; }
+.team-pill i { width: 9px; height: 9px; border-radius: 50%; flex: none; box-shadow: 0 0 0 1px rgba(255,255,255,.25); }
+
+/* Keep the top bar on one line on phones. */
+.topbar > .row { flex-wrap: nowrap; }
+@media (max-width: 480px) {
+  .topbar { gap: 8px; padding: 12px; }
+  .topbar .brand { gap: 8px; font-size: 16px; }
+  .topbar .brand img { width: 26px; height: 26px; }
+  .topbar > .row { gap: 2px; }
+  .topbar > .row .btn.sm { padding-inline: 8px; }
+}
+@media (max-width: 360px) {
+  .topbar .brand { font-size: 0; gap: 0; }
+}
