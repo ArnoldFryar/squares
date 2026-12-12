@@ -176,4 +176,30 @@ test('auto-draw fills, winner emails and board reminders run once each', { timeo
   assert.equal(reminders[0].subject, 'Alerts board has 60 open squares');
   assert.match(reminders[0].text, /Hi Arnold/);
   assert.equal(mail.length, 2);
+
+  await t.test('prop winners and repeat MVP confirmations email each winner once', async () => {
+    const props = await board({ gameType: 'props', config: { questions: [{ prompt: 'Winner?', kind: 'winner', points: 1 }] } });
+    const revision = (await request(props.guest)).body.pool.config.revision;
+    const saved = await post(props.guest + '/entry', { revision, name: 'Pick', contact: 'pick@example.test', picks: [1], tiebreaker: 44 });
+    assert.equal(saved.status, 200);
+    await post(props.admin + '/status', { status: 'locked' }, cookie);
+    assert.equal((await putScore(props.admin, 'final', { away: 20, home: 24 })).status, 200);
+    await until(async () => (await sent()).some(m => m.to[0] === 'pick@example.test'), 'prop winner');
+    const candidates = Array.from({ length: 10 }, (_, idx) => 'Candidate ' + idx);
+    const mvp = await board({ gameType: 'mvp', config: { candidates } });
+    await post(mvp.guest + '/claim', { name: 'Slot', contact: 'slot@example.test', indices: [0] });
+    await post(mvp.admin + '/draw', {}, cookie);
+    const winner = (await request(mvp.guest)).body.pool.slotMap[0];
+    for (let i = 0; i < 2; i++) {
+      assert.equal((await post(mvp.admin + '/award', { winner }, cookie)).status, 200);
+    }
+    await until(async () => (await sent()).some(m => m.to[0] === 'slot@example.test'), 'MVP winner');
+    await wait(500);
+    const messages = await sent();
+    for (const address of ['slot@example.test', 'pick@example.test']) {
+      const wins = messages.filter(m => m.to[0] === address);
+      assert.equal(wins.length, 1);
+      assert.match(wins[0].text, /Payout: \$5\./);
+    }
+  });
 });

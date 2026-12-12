@@ -59,6 +59,11 @@ const QUICK = [
 
 export function AnnounceModal({ data, base, run, config, onClose }) {
   const { pool, announcements: info } = data;
+  const suggestions = pool.gameType === 'squares' ? QUICK : [
+    pool.gameType === 'props' ? 'Remember to submit picks before kickoff.' : 'Claim your slot before the draw.',
+    'Check the board for the latest results.',
+    QUICK[2],
+  ];
   const [body, setBody] = useState('');
   const subs = info?.subscribers || 0;
   const left = info?.emailsLeftToday ?? 0;
@@ -69,7 +74,7 @@ export function AnnounceModal({ data, base, run, config, onClose }) {
 
   let emailNote;
   if (config?.emailAlerts === false) emailNote = 'Email is not set up on this server yet.';
-  else if (!subs) emailNote = 'No players have asked for email updates yet. They can opt in when they claim a square.';
+  else if (!subs) emailNote = 'No players have asked for email updates yet. They can opt in when they join.';
   else if (!left) emailNote = 'You have sent today’s 3 emailed announcements for this board. This one will post to the board only.';
   else emailNote = `Replies go to ${replyTo || 'your account email'}. Every email includes an unsubscribe link.`;
 
@@ -107,7 +112,7 @@ export function AnnounceModal({ data, base, run, config, onClose }) {
         </label>
         {!body && (
           <div className="quick-picks">
-            {QUICK.map((q) => (
+            {suggestions.map((q) => (
               <button type="button" key={q} className="chip" onClick={() => setBody(q)}>{q}</button>
             ))}
           </div>
@@ -155,7 +160,7 @@ export function Unsubscribe() {
           <>
             <h1>You're unsubscribed</h1>
             <p className="muted" style={{ margin: 0 }}>
-              You won't get commissioner updates from {state.pool || 'this board'} anymore. Your squares are safe, and winner emails still work.
+              You won't get commissioner updates from {state.pool || 'this board'} anymore. You can still receive winner emails.
             </p>
             <Link className="btn primary" to={`/p/${slug}`}>Back to the board</Link>
           </>
@@ -165,7 +170,7 @@ export function Unsubscribe() {
           <>
             <h1>Stop board updates?</h1>
             <p className="muted" style={{ margin: 0 }}>
-              You'll stop getting announcement emails from the commissioner for this board. Your squares stay yours.
+              You'll stop getting announcement emails from the commissioner for this board.
             </p>
             {state.status === 'error' && <div className="error">{state.message}</div>}
             <div className="row" style={{ justifyContent: 'center' }}>

@@ -1,3 +1,4 @@
+import { TYPES } from '../../shared/games.js';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, money, fmtTime } from '../lib.js';
@@ -85,7 +86,7 @@ export default function Owner() {
                         <tr key={i}>
                           <td className="small muted">{fmtTime(p.paid_at || p.created_at)}</td>
                           <td className="small">{p.email || '—'}</td>
-                          <td className="small">{p.pool_name || 'Deleted board'}</td>
+                          <td className="small">{p.pool_name || 'Deleted board'} {TYPES[p.game_type]}</td>
                           <td className="num">{money(p.amount_cents)}</td>
                           <td>{p.status === 'paid' ? <span className="pill green">Paid</span> : <span className="pill gray">Started</span>}</td>
                         </tr>

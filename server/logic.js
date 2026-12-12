@@ -1,10 +1,15 @@
+import { bucket } from '../shared/games.js';
 import crypto from 'node:crypto';
 import { PERIOD_LABELS, periodsFor } from '../shared/scoring.js';
 
 // Deterministic shuffle from a seed so any draw can be re-verified later.
 // For each axis, Fisher-Yates using HMAC-SHA256(seed, `${axis}:${i}`) as randomness.
 export function digitsFromSeed(seed, axis) {
-  const arr = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+  return shuffleFromSeed(seed, axis, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+}
+
+export function shuffleFromSeed(seed, axis, values) {
+  const arr = [...values];
   for (let i = arr.length - 1; i > 0; i--) {
     const h = crypto.createHmac('sha256', seed).update(`${axis}:${i}`).digest();
     const r = h.readUInt32BE(0) % (i + 1);
@@ -20,6 +25,10 @@ export function newDraw() {
 
 // Columns (top) = away team, rows (side) = home team.
 export function winningIndex(pool, home, away) {
+  if (pool.game_type === 'margin') {
+    const idx = pool.slot_map?.indexOf(bucket(pool.config.range, home, away));
+    return idx >= 0 ? idx : null;
+  }
   if (!pool.row_digits || !pool.col_digits) return null;
   const r = pool.row_digits.indexOf(((home % 10) + 10) % 10);
   const c = pool.col_digits.indexOf(((away % 10) + 10) % 10);

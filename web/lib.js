@@ -88,6 +88,14 @@ export function usePool(url, slug) {
     };
   }, [slug, url, reload]);
 
+  const kickoff = data?.pool?.gameType === 'props' && data.pool.status === 'open' && data.pool.gameTime;
+  useEffect(() => {
+    if (!kickoff) return;
+    const ms = new Date(kickoff).getTime() - Date.now();
+    const timer = setTimeout(reload, Math.min(2147483647, Math.max(1000, ms + 500)));
+    return () => clearTimeout(timer);
+  }, [kickoff, reload, data]);
+
   return { data, error, reload };
 }
 
@@ -130,7 +138,7 @@ export async function shareLink(slug, title) {
   const url = shareUrl(slug);
   if (navigator.share) {
     try {
-      await navigator.share({ title, text: `Grab your squares: ${title}`, url });
+      await navigator.share({ title, text: `Join the game: ${title}`, url });
       return 'shared';
     } catch {
       /* fall through to copy */

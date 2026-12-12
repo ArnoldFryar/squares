@@ -8,7 +8,9 @@
 // so it is tried again with the same Resend idempotency key, which stops a second copy if the first got out.
 import { query } from './db.js';
 import { emailEnabled, sendEmail } from './email.js';
-import { computeResults } from './logic.js';
+import { resultsFor } from './games/index.js';
+import { entriesFor, questionsFor } from './games/props.js';
+import { slotCount } from '../shared/games.js';
 import { signValue } from './auth.js';
 
 const SITE_URL = (process.env.SITE_URL || 'https://www.gotsquares.com').replace(/\/$/, '');
@@ -81,14 +83,14 @@ function page(paragraphs, footer) {
 
 export function winnerEmail({ pool, result, playerName, to }) {
   const link = `${SITE_URL}/p/${pool.slug}`;
-  const score = `${pool.away_team} ${result.score.away}, ${pool.home_team} ${result.score.home}`;
+  const score = !result.score ? null : `${pool.away_team} ${result.score.away}, ${pool.home_team} ${result.score.home}`;
   const payout = pool.price_cents > 0 && result.amount > 0 ? money(result.amount) : null;
   const subject = `You're the ${result.label} winner in ${pool.name}`;
-  const footer = 'You left this address when you claimed a square on GotSquares.';
+  const footer = 'You left this address when you joined the board on GotSquares.';
   const lines = [
     `Hi ${playerName},`,
-    `Your square is the ${result.label} winner in ${pool.name}.`,
-    `Score: ${score}`,
+    `You are the ${result.label} winner in ${pool.name}.`,
+    score ? `Score: ${score}` : result.detail,
     payout ? `Payout: ${payout}. The commissioner pays winners directly.` : null,
     'See the board:',
   ].filter(Boolean);
@@ -99,8 +101,8 @@ export function winnerEmail({ pool, result, playerName, to }) {
     html: page(
       [
         `Hi ${esc(playerName)},`,
-        `Your square is the <b>${esc(result.label)}</b> winner in <b>${esc(pool.name)}</b>.`,
-        `Score: ${esc(score)}`,
+        `You are the <b>${esc(result.label)}</b> winner in <b>${esc(pool.name)}</b>.`,
+        score ? `Score: ${esc(score)}` : esc(result.detail),
         payout ? `Payout: <b>${payout}</b>. The commissioner pays winners directly.` : null,
         `<a href="${esc(link)}" style="color:#15803d;font-weight:700">See the board</a>`,
       ].filter(Boolean),
@@ -116,7 +118,7 @@ export function announcementEmail({ pool, body, author, to, unsubscribeUrl, oneC
   const link = `${SITE_URL}/p/${pool.slug}`;
   const from = author || 'The commissioner';
   const subject = `Update from ${pool.name}`;
-  const footer = `You're getting this because you asked for updates when you claimed a square in ${pool.name}. Replies go to the commissioner.`;
+  const footer = `You're getting this because you asked for updates when you joined ${pool.name}. Replies go to the commissioner.`;
   return {
     to,
     subject,
@@ -159,8 +161,10 @@ export async function sendAnnouncementEmails({ announcementId, audit, notify }) 
   if (!a || !a.email_pending) return 0;
   const pool = { id: a.pool_id, slug: a.slug, name: a.pool_name };
   const { rows } = await query(
-    `SELECT DISTINCT ON (player_key) player_key, player_name, TRIM(contact) AS contact FROM squares
-     WHERE pool_id = $1 AND updates_ok ORDER BY player_key, claimed_at DESC`,
+    `SELECT DISTINCT ON (player_key) player_key, player_name, TRIM(contact) AS contact FROM (
+       SELECT player_key, player_name, contact, claimed_at, pool_id, updates_ok FROM squares WHERE pool_id=$1
+       UNION ALL SELECT player_key, player_name, contact, claimed_at, pool_id, updates_ok FROM prop_entries WHERE pool_id=$1
+     ) recipients WHERE pool_id = $1 AND updates_ok ORDER BY player_key, claimed_at DESC`,
     [pool.id],
   );
   const recipients = rows.filter((r) => isEmail(r.contact));
@@ -205,16 +209,19 @@ const hoursText = (secs) => {
 };
 
 export function reminderEmail({ pool, claimed, secsLeft, to, ownerName }) {
-  const open = 100 - claimed;
+  const capacity = slotCount(pool);
+  const open = capacity - claimed;
+  const props = pool.game_type === 'props';
+  const unit = pool.game_type && pool.game_type !== 'squares' ? 'slot' : 'square';
   const shareLink = `${SITE_URL}/p/${pool.slug}`;
   const manageLink = `${SITE_URL}/admin/p/${pool.slug}`;
-  const subject = `${pool.name} has ${open} open square${open === 1 ? '' : 's'}`;
-  const next = pool.auto_draw
-    ? 'Auto-draw is on, so the numbers draw as soon as the last square is claimed. You can also draw now from the board page.'
-    : 'When you are ready, draw the numbers from the board page. Any open squares stay unclaimed.';
-  const footer = 'GotSquares sends one reminder per board when it still has open squares before the game.';
+  const subject = props ? pool.name + ' picks close soon' : `${pool.name} has ${open} open ${unit}${open === 1 ? '' : 's'}`;
+  const next = props ? 'Entries lock automatically at kickoff.' : pool.auto_draw
+    ? 'Auto-draw is on, so the draw starts as soon as the last spot is claimed. You can also draw now from the board page.'
+    : 'When you are ready, start the draw from the board page. Any open spots stay unclaimed.';
+  const footer = 'GotSquares sends one reminder per board before the game.';
   const hi = ownerName ? `Hi ${ownerName},` : 'Hi,';
-  const lead = `${pool.name} starts in about ${hoursText(secsLeft)}, and ${open} of 100 squares are still open.`;
+  const lead = props ? `${pool.name} has ${claimed} entries and starts in about ${hoursText(secsLeft)}.` : `${pool.name} starts in about ${hoursText(secsLeft)}, and ${open} of ${capacity} ${unit}s are still open.`;
   return {
     to,
     subject,
@@ -235,16 +242,20 @@ export function reminderEmail({ pool, claimed, secsLeft, to, ownerName }) {
 export async function sendWinnerEmails({ audit, notify }) {
   const { rows: pools } = await query(
     `SELECT p.* FROM pools p
-     WHERE p.email_winners AND p.activated AND p.drawn_at IS NOT NULL
+     WHERE p.email_winners AND p.activated AND (
+       (p.game_type IN ('props','mvp') AND p.result_at <= now() - $1::int * interval '1 millisecond'
+        AND p.result_at > now() - interval '${WINNER_WINDOW_HOURS} hours')
+       OR (p.game_type IN ('squares','margin') AND p.drawn_at IS NOT NULL
        AND p.id IN (
          SELECT pool_id FROM scores
          WHERE updated_at <= now() - $1::int * interval '1 millisecond'
            AND updated_at > now() - interval '${WINNER_WINDOW_HOURS} hours'
-       )`,
+       )))`,
     [SETTLE_MS],
   );
   for (const pool of pools) {
     const [sq, sc] = await Promise.all([
+      pool.game_type === 'props' ? entriesFor({ query }, pool.id).then(rows => ({ rows })) :
       query('SELECT * FROM squares WHERE pool_id = $1', [pool.id]),
       query(
         `SELECT *, (updated_at <= now() - $2::int * interval '1 millisecond'
@@ -255,10 +266,11 @@ export async function sendWinnerEmails({ audit, notify }) {
     ]);
     const ready = new Set(sc.rows.filter((r) => r.ready).map((r) => r.period));
     const byIdx = new Map(sq.rows.map((s) => [s.idx, s]));
-    const { results } = computeResults(pool, sq.rows, sc.rows);
+    const questions = pool.game_type === 'props' ? await questionsFor({ query }, pool.id) : [];
+    const { results } = resultsFor(pool, sq.rows, sc.rows, questions);
     let sent = false;
     for (const result of results) {
-      if (!ready.has(result.period) || !result.winner || !result.score) continue;
+      if (!result.winner || (result.score && !ready.has(result.period))) continue;
       const square = byIdx.get(result.winner.idx);
       if (!square) continue;
       // A matching name alone cannot identify the winner.
@@ -279,7 +291,8 @@ export async function sendWinnerEmails({ audit, notify }) {
 export async function sendBoardReminders({ audit, notify }) {
   const { rows } = await query(
     `SELECT p.*, u.email AS owner_email, u.name AS owner_name,
-       (SELECT COUNT(*)::int FROM squares s WHERE s.pool_id = p.id) AS claimed,
+       (SELECT COUNT(*)::int FROM squares s WHERE s.pool_id = p.id) +
+       (SELECT COUNT(*)::int FROM prop_entries e WHERE e.pool_id=p.id) AS claimed,
        EXTRACT(EPOCH FROM (p.game_time - now()))::int AS secs_left
      FROM pools p JOIN users u ON u.id = p.owner_id
      WHERE p.activated AND p.status = 'open' AND p.drawn_at IS NULL AND p.game_time IS NOT NULL
@@ -289,14 +302,32 @@ export async function sendBoardReminders({ audit, notify }) {
     [REMINDER_LEAD_MS, REMINDER_MIN_AGE_MS],
   );
   for (const pool of rows) {
-    if (pool.claimed >= 100 || !isEmail(pool.owner_email)) continue;
+    if ((pool.game_type !== 'props' && pool.claimed >= slotCount(pool)) || !isEmail(pool.owner_email)) continue;
     const key = await claimSend(pool.id, 'reminder', 'open-squares', pool.owner_email);
     if (!key) continue;
     const message = reminderEmail({ pool, claimed: pool.claimed, secsLeft: pool.secs_left, to: pool.owner_email, ownerName: pool.owner_name });
     if (await deliver(pool.id, 'reminder', 'open-squares', key, message)) {
-      await audit({ query }, pool.id, 'email', 'reminder_email', { open: 100 - pool.claimed });
+      await audit({ query }, pool.id, 'email', 'reminder_email', pool.game_type === 'props' ? { entries: pool.claimed } : { open: slotCount(pool) - pool.claimed });
       notify(pool.slug);
     }
+  }
+}
+
+async function awardReminders() {
+  const { rows } = await query(`SELECT p.*, u.email FROM pools p JOIN users u ON p.owner_id=u.id
+    WHERE p.activated AND p.game_type='mvp' AND p.award IS NULL AND (
+      (p.status='final' AND p.drawn_at IS NOT NULL) OR
+      (p.status='open' AND p.config->>'award'='Super Bowl MVP' AND p.config->'candidates'='[]'::jsonb
+        AND now() >= '2027-02-01 14:00:00+00' AND now() < '2027-02-14 23:00:00+00'))`);
+  for (const pool of rows) {
+    const final = pool.status === 'final';
+    const ref = final ? 'award' : 'roster';
+    const key = await claimSend(pool.id, 'reminder', ref, pool.email);
+    if (!key) continue;
+    const subject = (final ? 'Choose the winner for ' : 'Finish your player list for ') + pool.name;
+    const url = SITE_URL + '/admin/p/' + pool.slug;
+    await deliver(pool.id, 'reminder', ref, key, { to: pool.email, subject, text: subject + '\n' + url,
+      html: page([esc(subject), '<a href="' + esc(url) + '">Manage board</a>'], 'GotSquares') });
   }
 }
 
@@ -305,6 +336,7 @@ export async function runEmailJobs(deps) {
   if (running || !emailEnabled()) return;
   running = true;
   try {
+    await awardReminders().catch(err => console.warn('[email] awards:', err.message));
     await sendWinnerEmails(deps).catch((err) => console.warn('[email] winners:', err.message));
     await sendBoardReminders(deps).catch((err) => console.warn('[email] reminders:', err.message));
     await resumeAnnouncementEmails(deps).catch((err) => console.warn('[email] announcements:', err.message));

@@ -1,3 +1,5 @@
+import { answerFor, standings } from '../server/games/props.js';
+import { template } from '../shared/games.js';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -22,6 +24,7 @@ const squares = [{ idx: 77, player_name: 'Alex' }, { idx: 47, player_name: 'Sam'
 const score = (period, home, away) => ({ period, home, away, source: 'live' });
 
 test('legacy results keep their four periods', () => {
+  assert.deepEqual(digitsFromSeed('fixed', 'rows'), [2, 1, 3, 5, 6, 7, 4, 9, 0, 8]);
   const results = computeResults(scoringPool(), squares, [score('q4', 17, 17), score('final', 24, 17)]).results;
   assert.deepEqual(results.map((r) => r.period), ['q1', 'q2', 'q3', 'final']);
   assert.equal(results.at(-1).amount, 400);
@@ -279,6 +282,82 @@ test('commissioner APIs keep bulk assignments atomic and reuse normal activation
   })).status, 400);
 
   const owner = await signup('owner@example.test');
+  await t.test('variable boards respect capacity, frozen settings, verifiable draws and party boundaries', async () => {
+    const { cookie } = owner;
+    const create = async (gameType, config, partyFrom) => {
+      const r = await post('/api/admin/pools', { ...settings, gameType, config, partyFrom, autoDraw: true }, cookie);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      return '/api/pools/' + r.body.slug;
+    };
+    const url = await create('margin', { range: 5 });
+    const manage = url.replace('/pools/', '/admin/pools/');
+    const get = async () => (await request(url)).body;
+    assert.equal((await get()).pool.slotCount, 11);
+    assert.equal((await post(url + '/claim', { name: 'Out', indices: [11] })).status, 400);
+    const assignments = Array.from({ length: 11 }, (_, idx) => ({ idx, name: 'Player ' + idx }));
+    assert.equal((await post(manage + '/squares/bulk', { assignments }, cookie)).status, 200);
+    const { pool } = await get();
+    assert.equal(await verifyDraw(pool), true);
+    assert.equal(await verifyDraw({ ...pool, slotMap: pool.slotMap.slice().reverse() }), false);
+    assert.equal((await request(manage + '/config', { method: 'PUT', cookie, body: { range: 10 } })).status, 409);
+    for (const [period, home, away] of [['q1', 24, 0], ['q4', 24, 24], ['final', 24, 35]]) {
+      assert.equal((await request(manage + '/scores/' + period, { method: 'PUT', cookie, body: { home, away } })).status, 200);
+    }
+    const results = (await get()).summary.results;
+    assert.deepEqual([0, 3, 4].map(i => pool.slotMap[results[i].winner.idx]), [5, 0, -5]);
+    const config = { candidates: assignments.slice(0, 10).map(a => a.name) };
+    const mvp = await create('mvp', config, pool.slug);
+    const mvpAdmin = mvp.replace('/pools/', '/admin/pools/');
+    assert.equal((await post(mvpAdmin + '/squares/bulk', { assignments }, cookie)).status, 200);
+    const draw = (await request(mvp)).body.pool;
+    assert.equal(await verifyDraw(draw), true);
+    assert.equal((await post(mvpAdmin + '/award', { winner: 'The field' }, cookie)).status, 200);
+    const result = (await request(mvp)).body.summary.results[0];
+    assert.equal(result.winner.idx, draw.slotMap.indexOf('The field'));
+    assert.equal(result.amount, 5500);
+    assert.equal((await get()).pool.party.length, 2);
+    assert.equal((await request('/api/party/' + draw.partySlug)).body.boards.length, 2);
+    assert.equal((await post('/api/admin/pools', { ...settings, partyFrom: pool.slug }, other.cookie)).status, 400);
+  });
+
+  await t.test('prop picks lock, stay private, follow live regulation without a draw and regrade on corrections', async () => {
+    const { cookie } = owner;
+    const config = { questions: [template()[0], template()[5], template()[6]] };
+    const r = await post('/api/admin/pools', { ...settings, league: 'nfl', espnEventId: '5150', gameType: 'props', config }, cookie);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const url = '/api/pools/' + r.body.slug;
+    const manage = '/api/admin/pools/' + r.body.slug;
+    const get = async () => (await request(url)).body;
+    const revision = (await get()).pool.config.revision;
+    const form = { name: 'Alex', contact: 'alex@example.test', picks: [1, 0, 1], revision, tiebreaker: 41 };
+    const saved = await post(url + '/entry', form);
+    assert.equal(saved.status, 200, JSON.stringify(saved.body));
+    assert.equal((await post(url + '/entry', form)).status, 409);
+    assert.equal((await post(url + '/entry', { ...form, token: saved.body.token })).status, 200);
+    assert.equal((await post(url + '/entry', { ...form, name: 'Sam' })).status, 200);
+    assert.equal((await post(url + '/entry', { ...form, name: 'Pat', picks: [0, 1, 0] })).status, 200);
+    assert.equal((await request(manage + '/questions', { method: 'PUT', cookie, body: config })).status, 409);
+    assert.equal((await post(manage + '/players/paid', { key: 'alex', paid: true }, cookie)).status, 200);
+    const before = await get();
+    assert.equal(before.summary.collected, 500);
+    assert.deepEqual(before.summary.leaderboard, []);
+    assert.deepEqual(before.squares, []);
+    assert.equal(JSON.stringify(before).includes('alex@example.test'), false);
+    assert.equal((await post(manage + '/sync', {}, cookie)).status, 200);
+    assert.equal((await post(url + '/entry', { ...form, token: saved.body.token })).status, 409);
+    assert.equal((await post(manage + '/grade', { idx: 2, answer: 1 }, cookie)).status, 200);
+    const final = await get();
+    assert.equal(final.pool.drawnAt, null);
+    assert.deepEqual(final.summary.questions.map(q => q.answer), [1, 0, 1]);
+    assert.deepEqual(final.summary.results.map(r => r.amount), [675, 675, 150]);
+    assert.equal((await post(manage + '/grade', { idx: 2, voided: true }, cookie)).status, 200);
+    const previous = (await request(manage, { cookie })).body.pool.scores.find(s => s.period === 'final');
+    assert.equal((await request(manage + '/scores/final', { method: 'PUT', cookie, body: { home: 17, away: 24, previous } })).status, 200);
+    assert.deepEqual((await get()).summary.questions.map(q => q.answer), [0, 0, null]);
+    const expired = await post('/api/admin/pools', { ...settings, gameType: 'props', config, gameTime: new Date(Date.now() - 60000) }, cookie);
+    assert.equal((await post('/api/pools/' + expired.body.slug + '/entry', form)).status, 409);
+  });
+
   await t.test('distinct guests need distinct names and payments stay independent', async () => {
     const { cookie } = owner;
     const { body: board } = await post('/api/admin/pools', settings, cookie);
@@ -377,4 +456,19 @@ test('password reset links are signed, expire and tie to the password version', 
   assert.equal(readResetToken(token, now + 61 * 60 * 1000), null);
   assert.equal(readResetToken(token.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')), now), null);
   assert.equal(readResetToken('garbage', now), null);
+});
+
+test('prop templates cover all automatic questions and preserve cents on split prizes', () => {
+  const questions = template(20).map((item, idx) => ({ ...item, idx }));
+  assert.equal(questions.length, 20);
+  const scores = { q2: { away: 7, home: 7 }, q4: { away: 17, home: 17 }, final: { away: 17, home: 24 } };
+  assert.deepEqual(questions.slice(0, 6).map(q => answerFor(q, scores)), [1, 1, 2, 1, 0, 0]);
+  assert.equal(answerFor(questions[5], {}), null);
+  const pool = { status: 'locked', price_cents: 101, payouts: { place1: 60, place2: 30, place3: 10 } };
+  const entries = [40, 42, 39].map((tiebreaker, id) => ({ id, tiebreaker, picks: [1] }));
+  const rows = [{ period: 'final', ...scores.final }];
+  const ranked = standings(pool, entries, rows, questions.slice(0, 1));
+  assert.deepEqual(ranked.leaderboard.map(r => r.rank), [1, 1, 3]);
+  assert.deepEqual(ranked.results.map(r => r.amount), [137, 136, 30]);
+  assert.equal(standings(pool, entries.slice(0, 1), rows, questions.slice(0, 1)).results[0].amount, 101);
 });

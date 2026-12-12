@@ -1,0 +1,57 @@
+.game-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  gap: 10px;
+}
+.game-picker button, .slot, .question {
+  border: 1px solid var(--line-2);
+  background: var(--bg-2);
+  border-radius: 12px;
+  padding: 14px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.game-picker button, .slot {
+  display: grid;
+  gap: 6px;
+  cursor: pointer;
+}
+.game-picker button { align-content: start; line-height: 1.35; }
+.game-picker span, .slot span, .question small { color: #b1bfd6; }
+.game-picker button[aria-pressed=true], .slot.mine, .btn[aria-pressed=true] {
+  background: #0c3027;
+  color: #a7f3d0;
+  border-color: var(--green);
+}
+.question summary { cursor: pointer; line-height: 1.5; }
+.question summary small { display: block; margin-top: 4px; }
+.question[open] summary { margin-bottom: 12px; }
+.slot-grid { display: grid; gap: 7px; }
+.margin-grid { grid-template-columns: repeat(7,minmax(0,1fr)); }
+.player-grid { grid-template-columns: repeat(auto-fit,minmax(130px,1fr)); }
+.slot { min-width: 0; min-height: 72px; align-content: center; text-align: center; padding: 9px 5px; }
+.slot:disabled { cursor: default; opacity: 1; }
+.slot.taken { background: var(--panel-2); }
+.slot:not(.taken):not(:disabled) { color: #86efac; }
+.slot.won, .slot.holding { color: var(--gold); border-color: var(--gold); background: #30240a; }
+.slot.holding { box-shadow: inset 0 0 0 2px var(--gold); }
+.slot span, .slot small { font-size: 13px; }
+.slot-wrap, .standings { align-content: start; }
+.tv .slot-wrap { align-self: center; }
+.tv .standings { font-size: clamp(16px,1.5vw,28px); }
+.tv .question { padding: 0.8vh 1vw; }
+.party, .picks { width: 100%; max-width: 700px; margin: 0 auto; }
+.party a { text-decoration: none; }
+.picks .btn, .question .btn { flex: 1; min-height: 46px; white-space: normal; overflow-wrap: anywhere; }
+.picks .create-bar { bottom: 6px; }
+.wrap.stack, .question .stack, .picks .card, .party .card, .slot-wrap, .standings { grid-template-columns: minmax(0,1fr); }
+@media (max-width: 720px) {
+  .margin-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .slot { font-size: 14px; }
+  .game-picker button { padding: 10px; }
+  .player-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .party h1, .party h2 { overflow-wrap: anywhere; }
+}
+@media print {
+  .slot, .slot span, .question { color: black !important; border-color: #777; background: white !important; break-inside: avoid; }
+}

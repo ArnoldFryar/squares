@@ -1,3 +1,4 @@
+import { TYPES } from '../shared/games.js';
 // Per-board billing with Stripe Checkout. Without STRIPE_SECRET_KEY, billing is off
 // and every board is free.
 import Stripe from 'stripe';
@@ -44,7 +45,7 @@ export async function createCheckout({ user, pool, origin }) {
         price_data: {
           currency: 'usd',
           unit_amount: billing.priceCents,
-          product_data: { name: 'GotSquares board', description: pool.name.slice(0, 200) },
+          product_data: { name: 'GotSquares ' + TYPES[pool.game_type], description: pool.name.slice(0, 200) },
         },
       },
     ],

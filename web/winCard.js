@@ -1,3 +1,4 @@
+import { slotLabel } from '../shared/games.js';
 // "Share my win": draws a 1080x1350 image of a winning square in the browser and hands it to the
 // phone's share sheet (or downloads it where sharing files isn't supported). No server work.
 import { shareUrl } from './lib.js';
@@ -74,7 +75,7 @@ export async function drawWinCard(pool, result) {
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = C.gold;
   ctx.font = `800 40px ${FONT}`;
-  ctx.fillText(`🏆 ${result.label.toUpperCase()} WINNER`, 72, 330);
+  ctx.fillText(`🏆 ${result.label.toUpperCase()} WINNER`, 72, 330, W - 144);
   const name = result.winner.name;
   const size = fitText(ctx, name, W - 144, 150);
   ctx.fillStyle = C.text;
@@ -82,38 +83,46 @@ export async function drawWinCard(pool, result) {
   const sY = 330 + 30 + size + 70;
   ctx.fillStyle = C.muted;
   ctx.font = `700 42px ${FONT}`;
-  ctx.fillText(`${pool.away.abbr} ${result.score.away}  ·  ${pool.home.abbr} ${result.score.home}`, 72, sY);
+  ctx.fillText(result.detail || `${pool.away.abbr} ${result.score.away}  ·  ${pool.home.abbr} ${result.score.home}`, 72, sY, W - 144);
 
-  // mini board with the winning square
-  const P = 50;
-  const CS = 43;
-  const bx = (W - (P * 11 - (P - CS))) / 2 + P;
-  const by = sY + 76;
-  const row = Math.floor(result.winner.idx / 10);
-  const col = result.winner.idx % 10;
-  ctx.font = `800 24px ${FONT}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  for (let i = 0; i < 10; i++) {
-    ctx.fillStyle = i === col ? C.gold : C.muted;
-    ctx.fillText(String(pool.colDigits?.[i] ?? ''), bx + i * P + CS / 2, by - 26);
-    ctx.fillStyle = i === row ? C.gold : C.muted;
-    ctx.fillText(String(pool.rowDigits?.[i] ?? ''), bx - 34, by + i * P + CS / 2);
-  }
-  for (let r = 0; r < 10; r++) {
-    for (let c = 0; c < 10; c++) {
-      const win = r === row && c === col;
-      rrect(ctx, bx + c * P, by + r * P, CS, CS, 10);
-      ctx.fillStyle = win ? C.gold : r === row || c === col ? '#1c2b4d' : C.panel;
-      ctx.fill();
-      if (win) {
-        ctx.fillStyle = C.goldInk;
-        ctx.font = `800 17px ${FONT}`;
-        ctx.fillText('WIN', bx + c * P + CS / 2, by + r * P + CS / 2 + 1);
+  if (pool.slotMap || pool.gameType === 'props') {
+    const label = pool.slotMap ? slotLabel(pool, result.winner.idx) : result.label;
+    ctx.fillStyle = C.gold;
+    ctx.textAlign = 'center';
+    fitText(ctx, label, W - 144, 108);
+    ctx.fillText(label, W / 2, sY + 285, W - 144);
+  } else {
+    // mini board with the winning square
+    const P = 50;
+    const CS = 43;
+    const bx = (W - (P * 11 - (P - CS))) / 2 + P;
+    const by = sY + 76;
+    const row = Math.floor(result.winner.idx / 10);
+    const col = result.winner.idx % 10;
+    ctx.font = `800 24px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < 10; i++) {
+      ctx.fillStyle = i === col ? C.gold : C.muted;
+      ctx.fillText(String(pool.colDigits?.[i] ?? ''), bx + i * P + CS / 2, by - 26);
+      ctx.fillStyle = i === row ? C.gold : C.muted;
+      ctx.fillText(String(pool.rowDigits?.[i] ?? ''), bx - 34, by + i * P + CS / 2);
+    }
+    for (let r = 0; r < 10; r++) {
+      for (let c = 0; c < 10; c++) {
+        const win = r === row && c === col;
+        rrect(ctx, bx + c * P, by + r * P, CS, CS, 10);
+        ctx.fillStyle = win ? C.gold : r === row || c === col ? '#1c2b4d' : C.panel;
+        ctx.fill();
+        if (win) {
+          ctx.fillStyle = C.goldInk;
+          ctx.font = `800 17px ${FONT}`;
+          ctx.fillText('WIN', bx + c * P + CS / 2, by + r * P + CS / 2 + 1);
+        }
       }
     }
-  }
 
+  }
   // footer
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
@@ -131,7 +140,7 @@ export async function drawWinCard(pool, result) {
 export async function shareWin(pool, result) {
   const blob = await drawWinCard(pool, result);
   const file = new File([blob], `gotsquares-${result.period}-winner.png`, { type: 'image/png' });
-  const text = `${result.winner.name} hit the ${result.label} square in ${pool.name}! 🏆`;
+  const text = `${result.winner.name} won ${result.label} in ${pool.name}! 🏆`;
   const url = shareUrl(pool.slug);
   if (navigator.canShare?.({ files: [file] })) {
     try {

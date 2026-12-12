@@ -94,14 +94,14 @@ function Privacy() {
   return (
     <>
       <h1>Privacy Policy</h1>
-      <p className="muted small">Last updated {UPDATED}</p>
+      <p className="muted small">Last updated December 12, 2026</p>
       <p>This policy explains what GotSquares, operated by {COMPANY}, collects and how it's used. We keep it to what the Service needs.</p>
       <Section title="What we collect">
         <ul>
           <li><b>Commissioners:</b> email address, optional name, and a securely hashed password (we never see or store your actual password).</li>
           <li><b>Signup source:</b> when available, the search engine or campaign labels that led you to GotSquares.</li>
-          <li><b>Players:</b> the name they type when claiming a square, and an optional phone number or email that only the board's commissioner can see.</li>
-          <li><b>Boards:</b> pool settings, squares, scores, payment status marks and an activity log.</li>
+          <li><b>Players:</b> the name they type when joining a board, and an optional phone number or email that only the board's commissioner can see.</li>
+          <li><b>Boards:</b> pool settings, squares, slots, picks, tiebreakers, scores, payment status marks and an activity log.</li>
           <li><b>Payments:</b> handled by Stripe. We receive a record that a payment happened (amount, date, email) but never your card number.</li>
           <li><b>Technical data:</b> standard server logs such as IP address and request times, used for security and troubleshooting.</li>
         </ul>
@@ -109,8 +109,7 @@ function Privacy() {
       <Section title="Cookies and local storage">
         <p>
           We use a cookie to keep commissioners logged in. A separate first-party session cookie can keep a recognized search source or campaign
-          label until you sign up. We don't save the referring page URL with your account. Your browser's local storage remembers the squares
-          you claimed and the name you used so you can manage them later. We don't use third-party advertising cookies.
+          label until you sign up. We don't save the referring page URL with your account. Your browser remembers your name, contact details, claims, picks and editing tokens so you can manage entries on this device. We don't use third-party advertising cookies.
         </p>
       </Section>
       <Section title="How we use it">
@@ -128,13 +127,13 @@ function Privacy() {
           <li><b>Railway</b> hosts the app and its database.</li>
           <li><b>Stripe</b> processes payments.</li>
           <li><b>Cloudflare</b> provides DNS for our domain.</li>
-          <li><b>balldontlie</b> provides live scores. We send it game IDs only, never personal information.</li>
+          <li><b>balldontlie</b> provides scores and rosters. We request schedules, games and teams without sending guest information.</li>
         </ul>
-        <p>Player names on a board are visible to anyone with that board's link, so don't put sensitive information in names or notes.</p>
+        <p>Anyone with the board or linked party URL can view player names. Prop picks and tiebreakers become visible when entries lock.</p>
       </Section>
       <Section title="Keeping and deleting data">
         <p>
-          We keep account and board data while your account is active. Commissioners can delete a board at any time, which removes its squares,
+          We keep account and board data while your account is active. Commissioners can delete a board at any time, which removes its entries, squares,
           scores and log. To delete your account or ask what we hold about you, email us and we'll take care of it. Payment records may be kept as
           long as tax and accounting rules require.
         </p>

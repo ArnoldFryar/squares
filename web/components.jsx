@@ -1,3 +1,4 @@
+import { Slots } from './Games.jsx';
 import { verifyDraw } from './verifyDraw.js';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -112,7 +113,7 @@ export function Matchup({ pool, compact }) {
         <div className="team-badge" style={{ background: awayC }}>{pool.away.abbr}</div>
         <div style={{ minWidth: 0 }}>
           <TeamName name={pool.away.name} />
-          <div className="tiny muted team-hint">Away · across the top</div>
+          <div className="tiny muted team-hint">Away{(!pool.gameType || pool.gameType === 'squares') && ' · across the top'}</div>
         </div>
       </div>
       <div className="vs">
@@ -128,7 +129,7 @@ export function Matchup({ pool, compact }) {
       <div className="team right">
         <div style={{ minWidth: 0 }}>
           <TeamName name={pool.home.name} />
-          <div className="tiny muted team-hint">Home · down the side</div>
+          <div className="tiny muted team-hint">Home{(!pool.gameType || pool.gameType === 'squares') && ' · down the side'}</div>
         </div>
         <div className="team-badge" style={{ background: homeC }}>{pool.home.abbr}</div>
       </div>
@@ -153,17 +154,17 @@ export function Results({ summary, pool }) {
   return (
     <div className={`results${results.length === 5 ? ' overtime' : results.length === 2 ? ' halves' : ''}`}>
       {results.map((r) => (
-        <div key={r.period} className={`result ${r.winner ? 'won' : ''}`}>
+        <div key={r.period + (r.winner?.idx ?? "")} className={`result ${r.winner ? 'won' : ''}`}>
           <div className="lbl">{r.label}</div>
           {free ? (
             <div className="amt brag" aria-label="Bragging rights">{r.pct ? '🏆' : '—'}</div>
           ) : (
             <div className="amt num money">{r.pct ? money(r.amount) : '—'}</div>
           )}
-          {r.pending ? <div className="sc" role="status">Confirming score…</div> : r.score ? (
+          {r.pending ? <div className="sc" role="status">Confirming score…</div> : r.score || r.detail ? (
             <>
               <div className="sc num">
-                {r.score.away} – {r.score.home}
+                {r.detail || (r.score.away + ' – ' + r.score.home)}
               </div>
               <div className="who">{r.winner?.name || (r.winner ? 'Unclaimed' : !r.pct ? (free ? 'Not scored' : 'No payout') : 'Waiting on draw')}</div>
               {pool && r.winner?.name && (
@@ -198,6 +199,9 @@ export function tinyName(name) {
 
 export function Board({ data, mode = 'view', selected, mine, onCell, showPaid, keyboard = false }) {
   const { pool, squares, summary } = data;
+  if (pool.gameType === 'margin' || pool.gameType === 'mvp') {
+    return <Slots data={data} selected={selected} mine={mine} onCell={onCell} showPaid={showPaid} />;
+  }
   const byIdx = new Map(squares.map((s) => [s.idx, s]));
   const winners = new Map();
   for (const r of summary.results) {
@@ -294,7 +298,7 @@ export function DrawTimestamp({ drawnAt }) {
 
 export function DrawVerification({ pool, inline = false }) {
   if (!pool.drawSeed) return null;
-  const fingerprint = JSON.stringify([pool.drawSeed, pool.rowDigits, pool.colDigits]);
+  const fingerprint = JSON.stringify([pool.drawSeed, pool.rowDigits, pool.colDigits, pool.slotMap, pool.config]);
   return <DrawCheck key={fingerprint} pool={pool} inline={inline} />;
 }
 
@@ -314,13 +318,13 @@ function DrawCheck({ pool, inline }) {
         {result === 'checking' ? 'Checking…' : 'Verify draw'}
       </button>
       <div role="status">
-        {result === 'verified' && <span style={{ color: 'var(--green)' }}>✓ Verified. Both number orders match the seed.</span>}
-        {result === 'mismatch' && <span className="error">Numbers do not match. Check with the commissioner before paying out.</span>}
+        {result === 'verified' && <span style={{ color: 'var(--green)' }}>✓ Verified. The draw matches the seed.</span>}
+        {result === 'mismatch' && <span className="error">Draw mismatch. Check with the commissioner before paying out.</span>}
         {result === 'unavailable' && 'Unable to verify. Open the secure board link in a modern browser and try again.'}
       </div>
       <details>
         <summary>Draw verification</summary>
-        <p>Drawn {fmtTime(pool.drawnAt)}. Your device checks both number orders against this published seed.</p>
+        <p>Drawn {fmtTime(pool.drawnAt)}. Your device checks the assignments against this published seed.</p>
         <code>{pool.drawSeed}</code>
       </details>
     </div>

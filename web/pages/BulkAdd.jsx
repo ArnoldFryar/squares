@@ -8,7 +8,7 @@ export default function BulkAdd({ data, base, reload, onClose, onDone }) {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const occupied = new Set(data.squares.map(({ idx }) => idx));
-  const open = Array.from({ length: 100 }, (_, idx) => idx).filter((idx) => !occupied.has(idx));
+  const open = Array.from({ length: data.pool.slotCount }, (_, idx) => idx).filter((idx) => !occupied.has(idx));
   const conflicts = preview.some(({ idx }) => occupied.has(idx));
 
   const makePreview = () => {
@@ -17,7 +17,7 @@ export default function BulkAdd({ data, base, reload, onClose, onDone }) {
     const names = text.split(/\r?\n/).map((name) => name.trim()).filter(Boolean);
     if (!names.length) return setError('Enter at least one name.');
     if (names.some((name) => name.length > 40 || /[\u0000-\u001f]/.test(name))) return setError('Use plain names of up to 40 characters.');
-    if (names.length > open.length) return setError(`Only ${open.length} open squares are available.`);
+    if (names.length > open.length) return setError(`Only ${open.length} open spots are available.`);
     setPreview(names.map((name, i) => ({ idx: open[i], name })));
   };
 
@@ -40,7 +40,7 @@ export default function BulkAdd({ data, base, reload, onClose, onDone }) {
     <Modal onClose={saving ? undefined : onClose}>
       <h2>Bulk add players</h2>
       <p className="small muted" style={{ margin: 0 }}>
-        Enter one name per square. Repeat a name to give that player more squares. Use a last initial for different people with the same name. The preview skips occupied squares.
+        Enter one name per spot. Repeat a name to give that player more spots. Use a last initial for different people with the same name. The preview skips occupied spots.
       </p>
       <label className="field">
         Player names
@@ -56,7 +56,7 @@ export default function BulkAdd({ data, base, reload, onClose, onDone }) {
       {!!preview.length && (
         <div className="table-scroll bulk-preview">
           <table>
-            <thead><tr><th>Player</th><th>Square</th><th>Status</th></tr></thead>
+            <thead><tr><th>Player</th><th>Spot</th><th>Status</th></tr></thead>
             <tbody>
               {preview.map(({ idx, name }) => (
                 <tr key={idx}>
@@ -70,13 +70,13 @@ export default function BulkAdd({ data, base, reload, onClose, onDone }) {
         </div>
       )}
       {error && <div className="error" role="alert">{error}</div>}
-      {conflicts && !error && <div className="error" role="alert">Some squares in this preview were claimed. Preview again for updated assignments.</div>}
+      {conflicts && !error && <div className="error" role="alert">Some spots in this preview were claimed. Preview again for updated assignments.</div>}
       <div className="row" style={{ justifyContent: 'flex-end' }}>
         <button className="btn ghost" onClick={onClose} disabled={saving}>Cancel</button>
         <button className={`btn ${preview.length ? '' : 'primary'}`} onClick={makePreview} disabled={!text.trim() || saving}>Preview</button>
         {!!preview.length && (
           <button className="btn primary" onClick={save} disabled={saving || conflicts}>
-            {saving ? 'Adding…' : `Add ${preview.length} square${preview.length === 1 ? '' : 's'}`}
+            {saving ? 'Adding…' : `Add ${preview.length} spot${preview.length === 1 ? '' : 's'}`}
           </button>
         )}
       </div>

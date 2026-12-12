@@ -126,6 +126,16 @@ export default function Landing({ config }) {
           </ol>
         </section>
 
+        <section className="card stack">
+          <h2>More games for the same party</h2>
+          <div className="small muted">Add another board and share one QR code for all your games. Try a demo or download a free printable.</div>
+          <div className="row">
+            <a className="btn" href="/point-differential-football-pool.html">Point differential</a>
+            <a className="btn" href="/super-bowl-mvp-pool.html">MVP draw</a>
+            <a className="btn" href="/super-bowl-prop-sheet.html">Prop sheet</a>
+          </div>
+        </section>
+
         <section className="features">
           {FEATURES.map(([icon, title, body]) => (
             <div key={title} className="card">

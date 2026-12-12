@@ -1,3 +1,5 @@
+import { TYPES, descriptions, prizes, template, slotCount } from '../../shared/games.js';
+import { GameSetup, gameSettings, serializeSettings } from '../GameSetup.jsx';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, fmtTime, money } from '../lib.js';
@@ -65,8 +67,8 @@ function GameCard({ g, selected, onPick }) {
 
 export default function NewPool(props) {
   const [params] = useSearchParams();
-  const slug = params.get('rematch');
-  return slug ? <RematchForm key={slug} slug={slug} {...props} /> : <PoolForm {...props} />;
+  const slug = params.get('party') || params.get('rematch');
+  return slug ? <RematchForm party={params.has('party')} key={slug} slug={slug} {...props} /> : <PoolForm {...props} />;
 }
 
 function RematchForm({ slug, ...props }) {
@@ -75,7 +77,7 @@ function RematchForm({ slug, ...props }) {
   useEffect(() => {
     let current = true;
     api(`/api/admin/pools/${encodeURIComponent(slug)}`)
-      .then(({ pool }) => { if (current) setSource(pool); })
+      .then(({ pool, summary }) => { if (current) setSource({ ...pool, questions: summary.questions }); })
       .catch((err) => { if (current) setError(err.message); });
     return () => { current = false; };
   }, [slug]);
@@ -90,13 +92,31 @@ function RematchForm({ slug, ...props }) {
   return source ? <PoolForm {...props} source={source} /> : <Spinner />;
 }
 
-function PoolForm({ config, refresh, source }) {
+function PoolForm({ config, refresh, source, party }) {
+  const [type, setType] = useState(party ? (source.gameType === 'squares' ? 'margin' : 'squares') : source?.gameType || 'squares');
+  const [settings, setSettings] = useState(() => gameSettings(type, source));
+  const isSheet = type === 'props';
+  const special = !!prizes[type];
+  const capacity = slotCount({ game_type: type, config: serializeSettings(type, settings) });
+  const unit = isSheet ? 'entry' : type === 'squares' ? 'square' : 'slot';
+  function choose(next) {
+    if (next === type) return;
+    setType(next);
+    set('maxPerPlayer', source?.gameType === next && source.maxPerPlayer ? String(source.maxPerPlayer) : '');
+    setSettings(gameSettings(next, source));
+    set('payouts', prizes[next] || defaultPayouts(league, scoringFormat));
+    if (next === 'props' && ['nba', 'ncaab'].includes(league) && source?.gameType !== 'props') {
+      setSettings({ questions: template(10, true) });
+    }
+    if (form.name === autoName(game)) set('name', '');
+    setErr('');
+  }
   const { leagues, liveScores, billing: bill = {}, user } = config;
   const nav = useNavigate();
   const [league, setLeague] = useState(source?.league || 'nfl');
   const [games, setGames] = useState(null);
   const [gamesErr, setGamesErr] = useState('');
-  const [manual, setManual] = useState(!liveScores);
+  const [manual, setManual] = useState(party || !liveScores);
   const [game, setGame] = useState(null);
   const [dayMode, setDayMode] = useState('upcoming');
   const [pickDate, setPickDate] = useState('');
@@ -106,7 +126,7 @@ function PoolForm({ config, refresh, source }) {
     name: '',
     price: source ? String(source.priceCents / 100) : '10',
     maxPerPlayer: source?.maxPerPlayer ? String(source.maxPerPlayer) : '',
-    payouts: source?.payouts || defaultPayouts(source?.league, scoringFormat),
+    payouts: (!party && source?.payouts) || prizes[type] || defaultPayouts(source?.league, scoringFormat),
     paymentInfo: source?.paymentInfo || '',
     notes: source?.notes || '',
     autoDraw: source ? !!source.autoDraw : true,
@@ -148,10 +168,10 @@ function PoolForm({ config, refresh, source }) {
     setGame(g);
     if (!form.name || form.name === autoName(game)) set('name', autoName(g));
   };
-  const autoName = (g) => (g ? `${g.away.abbr} @ ${g.home.abbr} Squares` : '');
+  const autoName = (g) => (g ? `${g.away.abbr} @ ${g.home.abbr} ${TYPES[type]}` : '');
 
   const halves = league === 'ncaab';
-  const periods = periodsFor(league, scoringFormat);
+  const periods = special ? Object.keys(prizes[type]) : periodsFor(league, scoringFormat);
   const total = periods.reduce((sum, p) => sum + (Number(form.payouts[p]) || 0), 0);
   const changeFormat = (format) => {
     if (format === scoringFormat) return;
@@ -161,12 +181,15 @@ function PoolForm({ config, refresh, source }) {
   const changeLeague = (nextLeague) => {
     if (nextLeague === league) return;
     setLeague(nextLeague);
+    if (isSheet && settings.questions.length === 10 && JSON.stringify(settings.questions) === JSON.stringify(template(10, ['nba', 'ncaab'].includes(league)))) {
+      setSettings({ questions: template(10, ['nba', 'ncaab'].includes(nextLeague)) });
+    }
     if (form.name === autoName(game)) set('name', '');
     setGame(null);
     setTeamSearch('');
     if (nextLeague === 'ncaab' || halves) {
       setScoringFormat('standard');
-      set('payouts', defaultPayouts(nextLeague, 'standard'));
+      set('payouts', prizes[type] || defaultPayouts(nextLeague, 'standard'));
     }
   };
   const presets = halves
@@ -177,21 +200,30 @@ function PoolForm({ config, refresh, source }) {
   const submit = async (e) => {
     e.preventDefault();
     setErr('');
+    const start = party ? source.gameTime : manual ? form.gameTime : game?.date;
+    if (isSheet && (game?.state === 'in' && !manual || (start && new Date(start) <= new Date()))) {
+      return setErr('This game has started. Choose a future kickoff for the prop sheet.');
+    }
     if (!manual && !game) return setErr('Pick a game, or switch to entering teams manually.');
     if (total > 100) return setErr('Payouts add up to more than 100%.');
     setBusy(true);
     try {
       const body = {
-        name: form.name || (manual ? `${form.awayName} @ ${form.homeName}` : autoName(game)),
+        gameType: type,
+        config: serializeSettings(type, settings),
+        name: form.name || (party ? autoName(source) : manual ? `${form.awayName} @ ${form.homeName}${type === 'squares' ? '' : ' ' + TYPES[type]}` : autoName(game)),
         league,
         priceCents: Math.round(parseFloat(form.price || '0') * 100),
         maxPerPlayer: parseInt(form.maxPerPlayer || '0', 10),
-        scoringFormat,
+        scoringFormat: special ? 'standard' : scoringFormat,
         payouts: form.payouts,
         paymentInfo: form.paymentInfo,
         notes: form.notes,
         autoDraw: form.autoDraw,
-        ...(manual
+        ...(party ? {
+          partyFrom: source.slug, espnEventId: source.espnEventId,
+          home: source.home, away: source.away, gameTime: source.gameTime,
+        } : manual
           ? {
               home: { name: form.homeName, abbr: form.homeAbbr || form.homeName.slice(0, 3) },
               away: { name: form.awayName, abbr: form.awayAbbr || form.awayName.slice(0, 3) },
@@ -213,16 +245,26 @@ function PoolForm({ config, refresh, source }) {
     <>
       <TopBar right={<button className="btn ghost sm" onClick={() => nav(source ? `/admin/p/${source.slug}` : '/')}>Cancel</button>} />
       <form className="wrap stack" onSubmit={submit} style={{ maxWidth: 760 }}>
-        <h1>{source ? 'Rematch' : 'New pool'}</h1>
-        {source && (
+        <h1>{party ? 'Add a game to this party' : source ? 'Rematch' : 'New pool'}</h1>
+        <div className="game-picker">
+          {Object.entries(TYPES).map(([id, label]) => (
+            <button key={id} type="button" aria-pressed={id === type} onClick={() => choose(id)}>
+              <b>{label}</b><span className="small">{descriptions[id]}</span>
+            </button>
+          ))}
+        </div>
+        {source && !party && (
           <p className="muted" style={{ margin: 0 }}>
-            Settings copied from {source.name}. Pick the next game to start a fresh board with open squares.
+            Settings copied from {source.name}. Pick the next game to start a fresh board.
           </p>
         )}
 
-        <div className="card stack">
+        {party ? <div className="card stack">
+          <h2>{source.away.name} @ {source.home.name}</h2>
+          <div className="small muted">Everyone with a party link can see all active boards in this party, including {source.name}.</div>
+        </div> : <div className="card stack">
           <div className="spread">
-            <h2>1. The game</h2>
+            <h2>The game</h2>
             <div className="seg">
               <button type="button" className={!manual ? 'on' : ''} disabled={!liveScores} onClick={() => setManual(false)}>Pick from schedule</button>
               <button type="button" className={manual ? 'on' : ''} onClick={() => setManual(true)}>Enter manually</button>
@@ -289,34 +331,38 @@ function PoolForm({ config, refresh, source }) {
                   </div>
                 </>
               )}
-              <div className="tiny dim">Scheduled games get live scoring, so winners fill in automatically as each quarter or half ends. The home team is listed second.</div>
+              <div className="tiny dim">Scheduled games include live scores. The home team is listed second.</div>
             </>
           ) : (
             <div className="stack">
               <div className="grid2">
-                <label className="field">Away team (across the top)<input value={form.awayName} onChange={(e) => set('awayName', e.target.value)} required placeholder="Kansas City Chiefs" /></label>
+                <label className="field">Away team<input value={form.awayName} onChange={(e) => set('awayName', e.target.value)} required placeholder="Kansas City Chiefs" /></label>
                 <label className="field">Away abbreviation<input value={form.awayAbbr} onChange={(e) => set('awayAbbr', e.target.value.toUpperCase())} maxLength={5} placeholder="KC" /></label>
-                <label className="field">Home team (down the side)<input value={form.homeName} onChange={(e) => set('homeName', e.target.value)} required placeholder="Detroit Lions" /></label>
+                <label className="field">Home team<input value={form.homeName} onChange={(e) => set('homeName', e.target.value)} required placeholder="Detroit Lions" /></label>
                 <label className="field">Home abbreviation<input value={form.homeAbbr} onChange={(e) => set('homeAbbr', e.target.value.toUpperCase())} maxLength={5} placeholder="DET" /></label>
               </div>
-              <label className="field">Kickoff (optional)<input type="datetime-local" value={form.gameTime} onChange={(e) => set('gameTime', e.target.value)} /></label>
+              <label className="field">Kickoff {isSheet ? '(leave blank to lock manually)' : '(optional)'}<input type="datetime-local" value={form.gameTime} onChange={(e) => set('gameTime', e.target.value)} /></label>
               <div className="small muted">{liveScores ? "Manual pools don't have live scoring. You enter scores yourself on the Scores tab." : 'Live scoring is not set up on this server, so enter the teams here and type scores in on the Scores tab.'}</div>
             </div>
           )}
-        </div>
+        </div>}
 
+        {type !== 'squares' && <div className="card stack">
+          <h2>{TYPES[type]}</h2>
+          <GameSetup type={type} game={party ? source : manual ? null : game} league={league} value={settings} change={setSettings} />
+        </div>}
         <div className="card stack">
-          <h2>2. Pool settings</h2>
+          <h2>Pool settings</h2>
           <label className="field">Pool name<input value={form.name} onChange={(e) => set('name', e.target.value)} maxLength={80} placeholder="For example: Office Super Bowl Squares" /></label>
           <div className="grid2">
-            <label className="field">Price per square ($)<input type="number" min="0" step="0.01" inputMode="decimal" value={form.price} onChange={(e) => set('price', e.target.value)} /></label>
-            <label className="field">Max squares per player (blank = no limit)<input type="number" min="0" max="100" inputMode="numeric" value={form.maxPerPlayer} onChange={(e) => set('maxPerPlayer', e.target.value)} /></label>
+            <label className="field">Price per {unit} ($)<input type="number" min="0" step="0.01" inputMode="decimal" value={form.price} onChange={(e) => set('price', e.target.value)} /></label>
+            {!isSheet && <label className="field">Max {unit}s per player (blank = no limit)<input type="number" min="0" max={capacity || 31} inputMode="numeric" value={form.maxPerPlayer} onChange={(e) => set('maxPerPlayer', e.target.value)} /></label>}
           </div>
-          <label className="check">
+          {!isSheet && <label className="check">
             <input type="checkbox" checked={form.autoDraw} onChange={(e) => set('autoDraw', e.target.checked)} />
-            Draw the numbers automatically when all 100 squares are claimed
-          </label>
-          {halves ? (
+            Draw automatically when all {unit}s are claimed
+          </label>}
+          {special ? null : halves ? (
             <div className="small muted">College basketball plays two halves, so it pays out at halftime and the final.</div>
           ) : (
             <label className="field">
@@ -326,7 +372,7 @@ function PoolForm({ config, refresh, source }) {
               </select>
             </label>
           )}
-          {scoringFormat === 'overtime' && (
+          {!special && scoringFormat === 'overtime' && (
             <div className="small muted">Score regulation and the final separately when the game goes to overtime. In regulation games, the regulation share goes to the final winner.</div>
           )}
           <div className="stack" style={{ gap: 8 }}>
@@ -334,13 +380,13 @@ function PoolForm({ config, refresh, source }) {
               <span className="small muted" style={{ fontWeight: 600 }}>Payout split (% of pot)</span>
               <span className={`small num ${total > 100 ? '' : 'muted'}`} style={total > 100 ? { color: 'var(--red)' } : undefined}>Total {total}%</span>
             </div>
-            <div className="seg">
+            {!special && <div className="seg">
               {Object.entries(presets).map(([k, p]) => (
                 <button type="button" key={k} className={JSON.stringify(p.payouts) === JSON.stringify(form.payouts) ? 'on' : ''} onClick={() => set('payouts', p.payouts)}>
                   {p.label}
                 </button>
               ))}
-            </div>
+            </div>}
             <div className={`grid2 grid4 payout-fields${halves ? ' halves' : scoringFormat === 'overtime' ? ' overtime' : ''}`}>
               {periods.map((p) => (
                 <label key={p} className="field">
@@ -353,16 +399,16 @@ function PoolForm({ config, refresh, source }) {
         </div>
 
         <div className="card stack">
-          <h2>3. Info for players</h2>
+          <h2>Info for players</h2>
           <label className="field">
-            How to pay (shown after they claim)
+            How to pay
             <textarea value={form.paymentInfo} onChange={(e) => set('paymentInfo', e.target.value)} maxLength={500} placeholder="Venmo @your-handle, or cash at the party before kickoff." />
           </label>
           <label className="field">
             Rules or notes (optional)
             <textarea value={form.notes} onChange={(e) => set('notes', e.target.value)} maxLength={1000} placeholder="Winners get paid at the end of the night." />
           </label>
-          <div className="small dim">This app never handles money. Collect payments however you normally do and mark squares paid here.</div>
+          <div className="small dim">This app never handles money. Collect payments however you normally do and record payments here.</div>
         </div>
 
         {err && <div className="error">{err}</div>}

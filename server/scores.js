@@ -91,7 +91,7 @@ const n = (v) => {
 function team(league, t) {
   const abbr = t?.abbreviation || (t?.name || 'TBD').slice(0, 4).toUpperCase();
   const color = COLORS[league]?.[abbr] || (league === 'ncaaf' || league === 'ncaab' ? stableColor(abbr) : null);
-  return { name: t?.full_name || t?.name || 'TBD', abbr, color };
+  return { id: t?.id, name: t?.full_name || t?.name || 'TBD', abbr, color };
 }
 
 function lifecycle(g) {
@@ -200,6 +200,7 @@ export function parseGame(league, g) {
   }
   if (halves) {
     if (segmentDone(1)) record('q2', 1);
+
   } else {
     for (let p = 1; p <= 4; p++) {
       if (segmentDone(p) || (state === 'in' && overtime)) record(`q${p}`, p);
@@ -230,6 +231,8 @@ export function parseGame(league, g) {
     away: { ...team(league, g.visitor_team), score: f.awayScore },
     scores,
     pending,
+    regulation: halves && (segmentDone(2) || overtime) && [...f.home, ...f.away].every(Number.isFinite)
+      ? { home: f.home[0] + f.home[1], away: f.away[0] + f.away[1] } : null,
     segments: segs,
   };
 }
@@ -309,4 +312,28 @@ export async function fetchEvent(league, id) {
   const data = await getJson(league, `/games/${encodeURIComponent(id)}`);
   if (!data?.data) throw new Error('Game not found');
   return parseGame(league, data.data);
+}
+
+const rosters = new Map();
+
+export async function nflRoster(ids) {
+  const key = ids.join(',');
+  const hit = rosters.get(key);
+  if (hit && Date.now() - hit.time < 86400000) return hit.players;
+  const players = [];
+  let cursor;
+  for (let page = 0; page < 4; page++) {
+    const params = [['per_page', '100'], ...ids.map(id => ['team_ids[]', id])];
+    if (cursor) params.push(['cursor', cursor]);
+    const response = await getJson('nfl', '/players', params);
+    for (const p of response.data || []) {
+      const team = p.team?.abbreviation || '';
+      const name = [p.first_name, p.last_name].filter(Boolean).join(' ');
+      if (name) players.push({ name, team, position: p.position_abbreviation || p.position || '' });
+    }
+    cursor = response.meta?.next_cursor;
+    if (!cursor) break;
+  }
+  rosters.set(key, { time: Date.now(), players });
+  return players;
 }

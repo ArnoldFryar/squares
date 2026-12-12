@@ -1,3 +1,5 @@
+import { PartyLinks, PropEntry, unit } from '../Games.jsx';
+import { slotLabel, TYPES } from '../../shared/games.js';
 import { useMemo, useState, useCallback } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { api, usePool, money, fmtTime, getClaims, saveClaims, getProfile, saveProfile, shareLink } from '../lib.js';
@@ -37,13 +39,15 @@ export default function PlayerBoard() {
   }
   if (!data) return <Spinner />;
   const { pool, summary } = data;
-  const open = pool.status === 'open' && pool.activated;
+  const sheetGame = pool.gameType === 'props';
+  const label = unit(pool);
+  const open = !sheetGame && !!pool.slotCount && pool.status === 'open' && pool.activated;
   const max = pool.maxPerPlayer;
-  const room = max ? Math.max(0, max - mine.size) : 100;
+  const room = max ? Math.max(0, max - mine.size) : pool.slotCount;
 
   const onCell = (idx, sq) => {
     if (sq) {
-      setToast(mine.has(idx) ? `Square ${idx} is yours` : `Square ${idx}: ${sq.name}`);
+      setToast(mine.has(idx) ? `${label} ${idx} is yours` : `${label} ${idx}: ${sq.name}`);
       return;
     }
     if (!open) {
@@ -54,7 +58,7 @@ export default function PlayerBoard() {
       const next = new Set(prev);
       if (next.has(idx)) next.delete(idx);
       else if (next.size >= room) {
-        setToast(max ? `Limit is ${max} squares per player` : 'Limit reached');
+        setToast(max ? `Limit is ${max} ${label}s per player` : 'Limit reached');
         return prev;
       } else next.add(idx);
       return next;
@@ -67,7 +71,7 @@ export default function PlayerBoard() {
       const next = claims.filter((x) => x.idx !== c.idx);
       setClaims(next);
       saveClaims(slug, next);
-      setToast(`Released square ${c.idx}`);
+      setToast(`Released ${label} ${c.idx}`);
       reload();
     } catch (e) {
       setToast(e.message);
@@ -102,9 +106,9 @@ export default function PlayerBoard() {
               <h1>{pool.name}</h1>
             </div>
             <div className="row small muted">
-              <span className="money"><b className="num" style={{ color: 'var(--text)' }}>{pool.priceCents ? money(pool.priceCents) : 'Free'}</b> / square</span>
+              <span className="money"><b className="num" style={{ color: 'var(--text)' }}>{pool.priceCents ? money(pool.priceCents) : 'Free'}</b> / {label}</span>
               <span className="money">·</span>
-              <span><b className="num" style={{ color: 'var(--text)' }}>{summary.claimed}</b>/100 taken</span>
+              <span><b className="num" style={{ color: 'var(--text)' }}>{summary.claimed}</b>{sheetGame ? (summary.claimed === 1 ? ' entry' : ' entries') : "/" + pool.slotCount + " taken"}</span>
               <span className="money">·</span>
               <span className="money">Pot <b className="num" style={{ color: 'var(--text)' }}>{money(summary.pot)}</b></span>
             </div>
@@ -112,6 +116,7 @@ export default function PlayerBoard() {
           <Matchup pool={pool} />
         </div>
 
+        <PartyLinks pool={pool} />
         {pool.announcement && !hideAnnouncement && (
           <AnnouncementCard announcement={pool.announcement} onDismiss={dismissAnnouncement} />
         )}
@@ -128,25 +133,27 @@ export default function PlayerBoard() {
           </div>
         )}
 
-        <div className="card">
+        {sheetGame ? <PropEntry key={pool.config.revision} data={data} reload={reload} /> : <div className="card">
           <div className="card-title">
-            <h2>The board</h2>
+            <h2>{TYPES[pool.gameType]}</h2>
             <span className="small muted">
-              {open ? `${max ? `Pick up to ${max} · tap to select` : 'Tap open squares to select'}${pool.autoDraw ? ' · numbers draw when full' : ''}` : !pool.activated ? 'Waiting for activation' : pool.rowDigits ? 'Numbers are drawn' : 'Claims paused · waiting for the draw'}
+              {open ? `${max ? `Pick up to ${max} · tap to select` : 'Tap open ' + label + 's'}${pool.autoDraw ? ' · automatic draw when full' : ''}` : !pool.activated ? 'Waiting for activation' : pool.drawnAt ? 'Draw complete' : pool.slotCount ? 'Claims paused · waiting for the draw' : 'Waiting for the roster'}
             </span>
           </div>
           <Board data={data} mode="player" selected={selected} mine={mine} onCell={onCell} />
           <DrawTimestamp drawnAt={pool.drawnAt} />
           <DrawVerification pool={pool} inline />
-          <Legend player />
-        </div>
+          {pool.gameType === 'squares' && <Legend player />}
+        </div>}
 
         <div className="card">
           <div className="card-title">
             <h2><span className="money">Payouts</span><span className="record-only">Winners</span></h2>
-            <span className="small muted">{pool.priceCents ? "Last digit of each team's score" : '🏆 Winners get bragging rights'}</span>
+            <span className="small muted">{pool.priceCents ? (pool.gameType === "squares" ? "Last digit of each team's score" : TYPES[pool.gameType]) : '🏆 Winners get bragging rights'}</span>
           </div>
-          <Results summary={summary} pool={pool} />
+          {sheetGame && !summary.complete ? <div className="small muted">1st {pool.payouts.place1}% · 2nd {pool.payouts.place2}% · 3rd {pool.payouts.place3}%</div> :
+            <Results summary={summary} pool={pool} />}
+          {pool.gameType === 'mvp' && !pool.award && <p>Waiting for {pool.config.award}</p>}
         </div>
 
         {pool.status === 'final' && <RunYourOwn final />}
@@ -154,14 +161,14 @@ export default function PlayerBoard() {
         {mySquares.length > 0 && (
           <div className="card">
             <div className="card-title">
-              <h2>Your squares</h2>
+              <h2>Your {label}s</h2>
               <span className="small muted num">{mySquares.length}<span className="money"> · {money(mySquares.length * pool.priceCents)}</span></span>
             </div>
             <div className="row">
               {mySquares.map((c) => {
                 const r = Math.floor(c.idx / 10);
                 const col = c.idx % 10;
-                const nums = pool.rowDigits ? `${pool.away.abbr} ${pool.colDigits[col]} · ${pool.home.abbr} ${pool.rowDigits[r]}` : `Square ${c.idx}`;
+                const nums = pool.rowDigits ? `${pool.away.abbr} ${pool.colDigits[col]} · ${pool.home.abbr} ${pool.rowDigits[r]}` : pool.gameType === 'squares' ? `Square ${c.idx}` : slotLabel(pool, c.idx);
                 return (
                   <span key={c.idx} className="pill gray" style={{ textTransform: 'none', letterSpacing: 0, padding: '6px 10px' }}>
                     {nums}
@@ -203,11 +210,11 @@ export default function PlayerBoard() {
           <div className="inner">
             <div>
               <div style={{ fontWeight: 800 }} className="num">
-                {selected.size} square{selected.size > 1 ? 's' : ''} · {money(selected.size * pool.priceCents)}
+                {selected.size} {label}{selected.size > 1 ? 's' : ''} · {money(selected.size * pool.priceCents)}
               </div>
               <button className="btn ghost sm" style={{ padding: 0, minHeight: 0 }} onClick={() => setSelected(new Set())}>Clear</button>
             </div>
-            <button className="btn primary" onClick={() => setSheet(true)}>Claim squares</button>
+            <button className="btn primary" onClick={() => setSheet(true)}>Claim {label}s</button>
           </div>
         </div>
       )}
@@ -241,7 +248,7 @@ export default function PlayerBoard() {
         <Modal onClose={() => setDone(null)}>
           <h2>You're in! 🎉</h2>
           <p className="muted" style={{ margin: 0 }}>
-            {done.count} square{done.count > 1 ? 's' : ''} claimed{done.total ? `. You owe ${money(done.total)}.` : '.'}
+            {done.count} {label}{done.count > 1 ? 's' : ''} claimed{done.total ? `. You owe ${money(done.total)}.` : '.'}
           </p>
           {pool.paymentInfo && (
             <div className="card tight">
@@ -249,7 +256,7 @@ export default function PlayerBoard() {
               <div className="small" style={{ whiteSpace: 'pre-wrap' }}>{pool.paymentInfo}</div>
             </div>
           )}
-          <p className="small dim" style={{ margin: 0 }}>{pool.drawnAt ? 'Numbers have been drawn.' : pool.autoDraw ? 'Numbers draw when all 100 squares fill or the commissioner starts the draw.' : 'The commissioner will draw the numbers.'} This page updates live.</p>
+          <p className="small dim" style={{ margin: 0 }}>{pool.drawnAt ? 'The draw is complete.' : pool.autoDraw ? 'The draw happens when the board fills or the commissioner starts the draw.' : 'The commissioner will start the draw.'} This page updates live.</p>
           <button className="btn primary block" onClick={() => setDone(null)}>Got it</button>
           <p className="small muted" style={{ margin: 0, textAlign: 'center' }}>
             Running a pool for your own group? <a href={RUN_OWN_URL}>Your first board is free.</a>
@@ -286,7 +293,7 @@ function ClaimSheet({ pool, count, onClose, onSubmit, onConflict }) {
     <Modal onClose={onClose}>
       <form className="stack" onSubmit={submit}>
         <div>
-          <h2>Claim {count} square{count > 1 ? 's' : ''}</h2>
+          <h2>Claim {count} {unit(pool)}{count > 1 ? 's' : ''}</h2>
           <div className="small muted" style={{ marginTop: 4 }}>
             {pool.priceCents ? `${money(count * pool.priceCents)} total, paid to the commissioner offline.` : 'Free pool.'}
           </div>

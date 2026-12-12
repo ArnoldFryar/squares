@@ -95,6 +95,12 @@ export default function DemoBoard({ config }) {
           </div>
           <button className="btn ghost sm" onClick={reset}>Reset demo</button>
         </div>
+        <div className="row small">
+          Try another game
+          <Link to="/demo/margin">Point differential</Link>
+          <Link to="/demo/mvp">MVP draw</Link>
+          <Link to="/demo/props">Prop sheet</Link>
+        </div>
         <nav className="tabs demo-tabs" aria-label="Demo views">
           {Object.entries(VIEWS).map(([value, label]) => (
             <Link key={value} to={value === 'guest' ? '/demo' : `/demo?view=${value}`} className={`tab${view === value ? ' active' : ''}`} aria-current={view === value ? 'page' : undefined}>

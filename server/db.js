@@ -160,6 +160,34 @@ async function migrate() {
     `CREATE INDEX IF NOT EXISTS announcements_pool_idx ON announcements(pool_id, created_at DESC)`,
     // True while an emailed announcement still has players to send to, so a restart can resume it.
     `ALTER TABLE announcements ADD COLUMN IF NOT EXISTS email_pending BOOLEAN NOT NULL DEFAULT false`,
+    `ALTER TABLE pools ADD COLUMN IF NOT EXISTS game_type TEXT NOT NULL DEFAULT 'squares'`,
+    `ALTER TABLE pools ADD COLUMN IF NOT EXISTS config JSONB NOT NULL DEFAULT '{}'`,
+    `ALTER TABLE pools ADD COLUMN IF NOT EXISTS home_id INTEGER`,
+    `ALTER TABLE pools ADD COLUMN IF NOT EXISTS away_id INTEGER`,
+    `ALTER TABLE pools ADD COLUMN IF NOT EXISTS slot_map JSONB`,
+    `ALTER TABLE pools ADD COLUMN IF NOT EXISTS party_slug TEXT`,
+    `ALTER TABLE pools ADD COLUMN IF NOT EXISTS config_locked BOOLEAN NOT NULL DEFAULT false`,
+    `ALTER TABLE pools ADD COLUMN IF NOT EXISTS award TEXT`,
+    `ALTER TABLE pools ADD COLUMN IF NOT EXISTS result_at TIMESTAMPTZ`,
+    `CREATE INDEX IF NOT EXISTS party_idx ON pools(party_slug) WHERE party_slug IS NOT NULL`,
+    `CREATE TABLE IF NOT EXISTS prop_questions (
+      pool_id INTEGER NOT NULL REFERENCES pools(id) ON DELETE CASCADE,
+      idx SMALLINT NOT NULL, prompt TEXT NOT NULL, kind TEXT NOT NULL,
+      options JSONB NOT NULL, line REAL, points SMALLINT NOT NULL,
+      answer SMALLINT, voided BOOLEAN NOT NULL DEFAULT false, graded_at TIMESTAMPTZ,
+      PRIMARY KEY(pool_id, idx)
+    )`,
+    `CREATE TABLE IF NOT EXISTS prop_entries (
+      id SERIAL PRIMARY KEY, pool_id INTEGER NOT NULL REFERENCES pools(id) ON DELETE CASCADE,
+      player_key TEXT NOT NULL, player_name TEXT NOT NULL, contact TEXT NOT NULL DEFAULT '',
+      updates_ok BOOLEAN NOT NULL DEFAULT false, claim_token TEXT NOT NULL, tiebreaker INTEGER NOT NULL,
+      paid BOOLEAN NOT NULL DEFAULT false, claimed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE(pool_id, player_key)
+    )`,
+    `CREATE TABLE IF NOT EXISTS prop_picks (
+      entry_id INTEGER NOT NULL REFERENCES prop_entries(id) ON DELETE CASCADE,
+      question_idx SMALLINT NOT NULL, pick SMALLINT NOT NULL, PRIMARY KEY(entry_id, question_idx)
+    )`,
   ];
   for (const s of stmts) await impl.query(s, []);
 }
