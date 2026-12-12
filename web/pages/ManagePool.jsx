@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, usePool, money, fmtTime, shareUrl, PERIOD_SHORT } from '../lib.js';
-import { Board, Matchup, Results, StatusPill, Modal, Toast, Spinner, Legend, DrawTimestamp } from '../components.jsx';
+import { Board, Matchup, Results, StatusPill, Modal, Toast, Spinner, Legend, DrawTimestamp, DrawVerification } from '../components.jsx';
 import { TopBar } from './Home.jsx';
 
 import { PERIOD_LABELS, SCORING_FORMATS, periodsFor } from '../../shared/scoring.js';
@@ -75,9 +75,9 @@ export default function ManagePool({ config, refresh }) {
   const setStatus = (status, msg) => run(() => api(`${base}/status`, { method: 'POST', body: { status } }), msg);
   const draw = () =>
     setConfirm({
-      title: 'Draw the numbers?',
-      body: `This randomly assigns 0–9 to each team and locks the board for good. ${summary.claimed < 100 ? `${100 - summary.claimed} squares are still open. ` : ''}The draw can't be redone once scores come in.`,
-      cta: 'Draw numbers',
+      title: 'Lock the board and draw?',
+      body: `This closes claims and locks square ownership, price and payouts. You can still record payments. ${summary.claimed < 100 ? `${100 - summary.claimed} squares are still open. ` : ''}You can only reset before play or scoring starts.`,
+      cta: 'Lock & Draw Numbers',
       tone: 'gold',
       action: () => run(() => api(`${base}/draw`, { method: 'POST' }), 'Numbers drawn'),
     });
@@ -86,15 +86,15 @@ export default function ManagePool({ config, refresh }) {
   if (pool.status === 'open') {
     primary = (
       <>
-        <button className="btn" onClick={() => setStatus('locked', 'Board locked')}>Lock board</button>
-        <button className="btn gold" onClick={draw}>Draw numbers</button>
+        <button className="btn gold" onClick={draw}>Lock &amp; Draw Numbers</button>
+        <button className="btn" onClick={() => setStatus('locked', 'Claims paused. Numbers have not been drawn.')}>Pause Claims</button>
       </>
     );
   } else if (pool.status === 'locked' && !drawn) {
     primary = (
       <>
-        <button className="btn" onClick={() => setStatus('open', 'Board reopened')}>Reopen</button>
-        <button className="btn gold" onClick={draw}>Draw numbers</button>
+        <button className="btn" onClick={() => setStatus('open', 'Board reopened')}>Resume Claims</button>
+        <button className="btn gold" onClick={draw}>Lock &amp; Draw Numbers</button>
       </>
     );
   } else if (pool.status === 'locked' || pool.status === 'live') {
@@ -122,7 +122,7 @@ export default function ManagePool({ config, refresh }) {
           <div className="spread">
             <div className="stack" style={{ gap: 4 }}>
               <div className="row">
-                <StatusPill status={pool.status} />
+                <StatusPill status={!pool.activated ? 'pending' : pool.status} />
                 {pool.gameTime && <span className="small muted">{fmtTime(pool.gameTime)}</span>}
                 {pool.espnEventId ? <span className="pill gray">{pool.game?.state === 'post' ? 'Scored live' : 'Live scoring on'}</span> : <span className="pill gray">Manual scoring</span>}
               </div>
@@ -134,7 +134,10 @@ export default function ManagePool({ config, refresh }) {
               <Link className="btn" to={`/admin/new?rematch=${encodeURIComponent(slug)}`}>Rematch</Link>
             </div>
           </div>
-          {pool.status === 'open' && pool.autoDraw && !drawn && (
+          {pool.activated && pool.status === 'locked' && !drawn && (
+            <div className="small muted">Claims are paused. Select Lock &amp; Draw Numbers to start picking winners.</div>
+          )}
+          {pool.activated && pool.status === 'open' && pool.autoDraw && !drawn && (
             <div className="small muted">Numbers draw automatically when all 100 squares are claimed.</div>
           )}
           <Matchup pool={pool} compact />
@@ -222,10 +225,11 @@ export default function ManagePool({ config, refresh }) {
               </div>
               <div className="card-title no-print">
                 <h2>Board</h2>
-                <span className="small muted">Tap any square to assign or edit it<span className="money">, or to mark it paid</span></span>
+                <span className="small muted">{drawn ? <>Ownership is locked.<span className="money"> Tap a claimed square to record payment.</span></> : <>Tap a square to assign or edit it<span className="money">, or to mark it paid</span></>}</span>
               </div>
-              <Board data={data} mode="admin" showPaid onCell={(idx, sq) => setCell({ idx, sq })} />
+              <Board data={data} mode="admin" showPaid onCell={(idx, sq) => drawn && !sq ? setToast('Ownership is locked after the draw') : setCell({ idx, sq })} />
               <DrawTimestamp drawnAt={pool.drawnAt} />
+              <DrawVerification pool={pool} inline />
               <div className="no-print"><Legend admin /></div>
               <div className="print-only" style={{ marginTop: 12 }}>
                 {summary.results.filter((r) => !r.merged).map((r) => `${r.label}: ${r.pct}%`).join('   ·   ')}
@@ -234,7 +238,7 @@ export default function ManagePool({ config, refresh }) {
           )}
 
           {tab === 'players' && <PlayersTab data={data} base={base} run={run} onBulkAdd={() => setBulkOpen(true)} />}
-          {tab === 'scores' && <ScoresTab data={data} base={base} run={run} />}
+          {tab === 'scores' && <ScoresTab data={data} base={base} run={run} setConfirm={setConfirm} />}
           {tab === 'settings' && <SettingsTab data={data} config={config} base={base} run={run} setConfirm={setConfirm} onDeleted={() => nav('/')} />}
           {tab === 'activity' && <ActivityTab data={data} />}
         </div>
@@ -293,6 +297,7 @@ function ConfirmInput({ word, onChange }) {
 function CellModal({ cell, data, base, run, onClose }) {
   const { pool, players } = data;
   const sq = cell.sq;
+  const locked = !!pool.drawnAt;
   const [name, setName] = useState(sq?.name || '');
   const [contact, setContact] = useState(sq?.contact || '');
   const [paid, setPaid] = useState(sq?.paid || false);
@@ -301,12 +306,14 @@ function CellModal({ cell, data, base, run, onClose }) {
   const nums = pool.rowDigits ? `${pool.away.abbr} ${pool.colDigits[c]} · ${pool.home.abbr} ${pool.rowDigits[r]}` : `Row ${r + 1}, column ${c + 1}`;
   const pickPlayer = (v) => {
     setName(v);
-    const p = players.find((x) => x.name === v);
-    if (p && !contact) setContact(p.contact || '');
+    const matches = players.filter((x) => x.name === v);
+    if (matches.length === 1 && !contact) setContact(matches[0].contact || '');
   };
   const save = async (e) => {
     e.preventDefault();
-    if (await run(() => api(`${base}/squares/${cell.idx}`, { method: 'PUT', body: { name, contact, paid } }), sq ? 'Square updated' : 'Square assigned')) onClose();
+    const paymentOnly = sq && sq.name === name && sq.contact === contact;
+    const method = paymentOnly ? 'PATCH' : 'PUT';
+    if (await run(() => api(`${base}/squares/${cell.idx}`, { method, body: { name, contact, paid } }), sq ? 'Square updated' : 'Square assigned')) onClose();
   };
   return (
     <Modal onClose={onClose}>
@@ -318,19 +325,19 @@ function CellModal({ cell, data, base, run, onClose }) {
         </div>
         <label className="field">
           Player name
-          <input list="players-list" value={name} onChange={(e) => pickPlayer(e.target.value)} maxLength={40} required autoFocus={!sq} />
-          <datalist id="players-list">{players.map((p) => <option key={p.key} value={p.name} />)}</datalist>
+          <input disabled={locked} list="players-list" value={name} onChange={(e) => pickPlayer(e.target.value)} maxLength={40} required autoFocus={!sq} />
+          <datalist id="players-list">{players.map((p) => <option key={JSON.stringify([p.key, p.contact])} value={p.name} />)}</datalist>
         </label>
         <label className="field">
           Contact
-          <input value={contact} onChange={(e) => setContact(e.target.value)} maxLength={80} placeholder="Phone or email" />
+          <input disabled={locked} value={contact} onChange={(e) => setContact(e.target.value)} maxLength={80} placeholder="Phone or email" />
         </label>
         <label className="check">
           <input type="checkbox" checked={paid} onChange={(e) => setPaid(e.target.checked)} />
           Paid {pool.priceCents ? `(${money(pool.priceCents)})` : ''}
         </label>
         <div className="spread">
-          {sq ? (
+          {sq && !locked ? (
             <button type="button" className="btn danger sm" onClick={async () => (await run(() => api(`${base}/squares/${cell.idx}`, { method: 'DELETE' }), 'Square cleared')) && onClose()}>
               Clear square
             </button>
@@ -369,7 +376,7 @@ function PlayersTab({ data, base, run, onBulkAdd }) {
           {canBulkAdd && <button className="btn" onClick={onBulkAdd}>Bulk add players</button>}
         </div>
       </div>
-      <div className="table-scroll">
+      <div className="table-scroll player-payments">
         <table>
           <thead>
             <tr><th>Player</th><th>Contact</th><th>Squares</th><th className="money">Owes</th><th className="money">Status</th><th className="money" /></tr>
@@ -379,16 +386,16 @@ function PlayersTab({ data, base, run, onBulkAdd }) {
               const owes = (p.squares - p.paid) * pool.priceCents;
               const allPaid = p.paid === p.squares;
               return (
-                <tr key={p.key}>
+                <tr key={JSON.stringify([p.key, p.contact])}>
                   <td style={{ fontWeight: 700 }}>{p.name}</td>
                   <td className="small muted">{p.contact || '—'}</td>
-                  <td className="num">{p.squares}</td>
-                  <td className="num money">{owes ? money(owes) : '—'}</td>
+                  <td className="num" data-label="Squares">{p.squares}</td>
+                  <td className="num money" data-label="Owes">{owes ? money(owes) : '—'}</td>
                   <td className="money">
                     {allPaid ? <span className="pill green">Paid</span> : p.paid ? <span className="pill gold">{p.paid}/{p.squares} paid</span> : <span className="pill red">Unpaid</span>}
                   </td>
                   <td className="money" style={{ textAlign: 'right' }}>
-                    <button className="btn sm" onClick={() => run(() => api(`${base}/players/paid`, { method: 'POST', body: { key: p.key, paid: !allPaid } }), allPaid ? `${p.name} marked unpaid` : `${p.name} marked paid`)}>
+                    <button className="btn sm" onClick={() => run(() => api(`${base}/players/paid`, { method: 'POST', body: { key: p.key, contact: p.contact, paid: !allPaid } }), allPaid ? `${p.name} marked unpaid` : `${p.name} marked paid`)}>
                       {allPaid ? 'Mark unpaid' : 'Mark all paid'}
                     </button>
                   </td>
@@ -402,10 +409,22 @@ function PlayersTab({ data, base, run, onBulkAdd }) {
   );
 }
 
-function ScoreRow({ result: r, pool, base, run }) {
+function ScoreRow({ result: r, pool, base, run, setConfirm }) {
   const { period } = r;
   const [away, setAway] = useState(r.score ? String(r.score.away) : '');
   const [home, setHome] = useState(r.score ? String(r.score.home) : '');
+  const changeScore = (clear) => {
+    const action = () => run(() => api(`${base}/scores/${period}`, {
+      method: clear ? 'DELETE' : 'PUT', body: { away, home, previous: r.score },
+    }), `${PERIOD_SHORT[period]} ${clear ? 'cleared' : 'saved'}`);
+    if (!r.score) return action();
+    setConfirm({
+      title: `${clear ? 'Clear' : 'Correct'} the ${r.label} score?`,
+      body: `Current score ${r.score.away}–${r.score.home}. ${clear ? 'This removes the score.' : `New score ${away}–${home}.`} This can change the winner and will appear in Activity.`,
+      cta: clear ? 'Clear score' : 'Confirm correction',
+      action,
+    });
+  };
   const dirty = away !== (r.score ? String(r.score.away) : '') || home !== (r.score ? String(r.score.home) : '');
   return (
     <tr>
@@ -413,25 +432,25 @@ function ScoreRow({ result: r, pool, base, run }) {
         <div style={{ fontWeight: 700 }}>{r.label}</div>
         <div className="tiny muted money">{r.pct}% · {money(r.amount)}</div>
       </td>
-      <td><input className="num score-input" inputMode="numeric" value={away} onChange={(e) => setAway(e.target.value.replace(/\D/g, ''))} placeholder={pool.away.abbr} /></td>
-      <td><input className="num score-input" inputMode="numeric" value={home} onChange={(e) => setHome(e.target.value.replace(/\D/g, ''))} placeholder={pool.home.abbr} /></td>
+      <td data-label={pool.away.abbr}><input aria-label={`${r.label} ${pool.away.abbr}`} className="num score-input" inputMode="numeric" value={away} onChange={(e) => setAway(e.target.value.replace(/\D/g, ''))} placeholder={pool.away.abbr} /></td>
+      <td data-label={pool.home.abbr}><input aria-label={`${r.label} ${pool.home.abbr}`} className="num score-input" inputMode="numeric" value={home} onChange={(e) => setHome(e.target.value.replace(/\D/g, ''))} placeholder={pool.home.abbr} /></td>
       <td>
         {r.winner ? (
           <div>
             <div className="score-winner" style={{ fontWeight: 700, color: 'var(--gold)' }}>{r.winner.name || 'Unclaimed'}</div>
             <div className="tiny muted">Square {r.winner.idx} · {r.score.source === 'manual' ? 'manual' : 'live'}</div>
           </div>
-        ) : r.merged ? <span className="small muted">Included in final</span> : r.score ? <span className="muted small">Draw numbers first</span> : <span className="dim small">—</span>}
+        ) : r.merged ? <span className="small muted">Included in final</span> : r.pending ? <span className="muted small">Confirming score…</span> : !r.pct ? <span className="muted small">Not scored</span> : r.score ? <span className="muted small">Draw numbers first</span> : <span className="dim small">—</span>}
       </td>
       <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-        <button className="btn sm primary" disabled={!dirty || away === '' || home === ''} onClick={() => run(() => api(`${base}/scores/${period}`, { method: 'PUT', body: { away, home } }), `${PERIOD_SHORT[period]} saved`)}>Save</button>{' '}
-        {r.score && <button className="btn sm ghost" onClick={() => run(() => api(`${base}/scores/${period}`, { method: 'DELETE' }), `${PERIOD_SHORT[period]} cleared`)}>Clear</button>}
+        <button className="btn sm primary" disabled={!dirty || away === '' || home === ''} onClick={() => changeScore(false)}>Save</button>{' '}
+        {r.score && <button className="btn sm ghost" onClick={() => changeScore(true)}>Clear</button>}
       </td>
     </tr>
   );
 }
 
-function ScoresTab({ data, base, run }) {
+function ScoresTab({ data, base, run, setConfirm }) {
   const { pool, summary } = data;
   return (
     <div className="stack">
@@ -451,14 +470,14 @@ function ScoresTab({ data, base, run }) {
           {pool.espnEventId && <button className="btn sm" onClick={() => run(() => api(`${base}/sync`, { method: 'POST' }), 'Scores synced')}>Sync now</button>}
         </div>
         {!pool.rowDigits && <div className="success" style={{ background: '#221a03', borderColor: '#6b4f00', color: '#fde68a' }}>Numbers haven't been drawn yet, so winners can't be calculated.</div>}
-        <div className="table-scroll">
+        <div className="table-scroll score-editor">
           <table>
             <thead><tr><th>Period</th><th>{pool.away.abbr}</th><th>{pool.home.abbr}</th><th>Winner</th><th /></tr></thead>
             <tbody>
               {summary.results.map((result) => (
                 <ScoreRow
                   key={`${result.period}-${result.score?.away}-${result.score?.home}`}
-                  result={result} pool={pool} base={base} run={run}
+                  result={result} pool={pool} base={base} run={run} setConfirm={setConfirm}
                 />
               ))}
             </tbody>
@@ -507,16 +526,17 @@ function SettingsTab({ data, config, base, run, setConfirm, onDeleted }) {
     <div className="stack">
       <form className="card stack" onSubmit={save}>
         <h2>Pool settings</h2>
+        {pool.drawnAt && <div className="small muted">The draw locked price and payouts. You can still update your notes and record payments.</div>}
         <label className="field">Name<input value={f.name} onChange={(e) => set('name', e.target.value)} maxLength={80} /></label>
         <div className="grid2">
-          <label className="field">Price per square ($)<input type="number" min="0" step="0.01" value={f.price} onChange={(e) => set('price', e.target.value)} /></label>
+          <label className="field">Price per square ($)<input type="number" min="0" step="0.01" disabled={!!pool.drawnAt} value={f.price} onChange={(e) => set('price', e.target.value)} /></label>
           <label className="field">Max per player (blank = no limit)<input type="number" min="0" max="100" value={f.maxPerPlayer} onChange={(e) => set('maxPerPlayer', e.target.value)} /></label>
         </div>
         <div className="spread"><span className="small muted" style={{ fontWeight: 600 }}>Payouts (% of pot)</span><span className="small num muted">Total {total}%</span></div>
         <div className="small muted">Scoring format: {SCORING_FORMATS[pool.scoringFormat] || SCORING_FORMATS.standard}</div>
         <div className={`grid2 grid4 payout-fields${periods.length === 5 ? ' overtime' : periods.length === 2 ? ' halves' : ''}`}>
           {periods.map((p) => (
-            <label key={p} className="field">{PERIOD_LABELS[p]}<input type="number" min="0" max="100" value={f.payouts[p] ?? 0} onChange={(e) => set('payouts', { ...f.payouts, [p]: Number(e.target.value) })} /></label>
+            <label key={p} className="field">{PERIOD_LABELS[p]}<input type="number" min="0" max="100" disabled={!!pool.drawnAt} value={f.payouts[p] ?? 0} onChange={(e) => set('payouts', { ...f.payouts, [p]: Number(e.target.value) })} /></label>
           ))}
         </div>
         <label className="field">How to pay<textarea value={f.paymentInfo} onChange={(e) => set('paymentInfo', e.target.value)} maxLength={500} /></label>
@@ -543,10 +563,10 @@ function SettingsTab({ data, config, base, run, setConfirm, onDeleted }) {
 
       <div className="card stack" style={{ borderColor: '#5b2330' }}>
         <h2>Danger zone</h2>
-        {pool.rowDigits && (
+        {pool.canResetDraw && (
           <div className="spread">
             <div className="small muted">Reset the number draw. Only works before any scores are recorded, and the old draw stays in the activity log.</div>
-            <button className="btn danger sm" onClick={() => setConfirm({ title: 'Reset the draw?', body: 'The current numbers will be cleared. Everyone can see the old draw in the activity log.', cta: 'Reset draw', tone: 'danger', action: () => run(() => api(`${base}/reset-draw`, { method: 'POST' }), 'Draw reset') })}>Reset draw</button>
+            <button className="btn danger sm" onClick={() => setConfirm({ title: 'Reset the draw?', body: 'The previous draw stays in Activity. Claims will be paused and automatic drawing turned off.', cta: 'Reset draw', typeToConfirm: 'reset', tone: 'danger', action: () => run(() => api(`${base}/reset-draw`, { method: 'POST', body: { confirm: pool.drawSeed } }), 'Draw reset') })}>Reset draw</button>
           </div>
         )}
         <div className="spread">
@@ -587,9 +607,9 @@ function describe(a) {
     case 'status': return `Status changed ${d.from} → ${d.to}`;
     case 'draw_numbers': return `Drew numbers · top ${d.cols?.join(' ')} · side ${d.rows?.join(' ')}`;
     case 'reset_draw': return `Reset the draw (was top ${d.previous?.cols?.join(' ')} · side ${d.previous?.rows?.join(' ')})`;
-    case 'score_manual': return `Entered ${PERIOD_LABELS[d.period] || d.period} score ${d.away}–${d.home}`;
+    case 'score_manual': return `${d.previous ? `Corrected ${d.previous.away}–${d.previous.home} to` : 'Entered'} ${PERIOD_LABELS[d.period] || d.period} score ${d.away}–${d.home}`;
     case 'score_auto': return `${PERIOD_LABELS[d.period] || d.period} score ${d.away}–${d.home}`;
-    case 'score_cleared': return `Cleared ${PERIOD_LABELS[d.period] || d.period} score`;
+    case 'score_cleared': return `Cleared ${PERIOD_LABELS[d.period] || d.period} score${d.previous ? ` (${d.previous.away}–${d.previous.home})` : ''}`;
     case 'update_settings': return 'Updated settings';
     case 'assign_bulk': return `Bulk assigned ${d.squares?.length || 0} squares`;
     case 'activated': return 'Board activated (payment received)';
@@ -607,15 +627,7 @@ function ActivityTab({ data }) {
   const { audit, pool } = data;
   return (
     <div className="stack">
-      {pool.drawSeed && (
-        <div className="card small">
-          <h3 style={{ marginBottom: 6 }}>Draw verification</h3>
-          <div className="muted" style={{ marginBottom: 6 }}>
-            Drawn {fmtTime(pool.drawnAt)}. The order comes from a deterministic shuffle of this random seed, so it can be re-checked later.
-          </div>
-          <code>{pool.drawSeed}</code>
-        </div>
-      )}
+      <DrawVerification pool={pool} />
       <div className="card">
         <div className="audit">
           {audit.map((a, i) => (

@@ -1,3 +1,4 @@
+import { verifyDraw } from './verifyDraw.js';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { fmtTime, money, PERIOD_SHORT, STATUS_META } from './lib.js';
@@ -117,7 +118,7 @@ export function Matchup({ pool, compact }) {
       <div className="vs">
         {showScore ? (
           <div className="team-score num" style={compact ? { fontSize: 26 } : undefined}>
-            {g.away}<span className="dim"> – </span>{g.home}
+            {g.away ?? '…'}<span className="dim"> – </span>{g.home ?? '…'}
           </div>
         ) : (
           <div className="muted" style={{ fontWeight: 800 }}>@</div>
@@ -159,12 +160,12 @@ export function Results({ summary, pool }) {
           ) : (
             <div className="amt num money">{r.pct ? money(r.amount) : '—'}</div>
           )}
-          {r.score ? (
+          {r.pending ? <div className="sc" role="status">Confirming score…</div> : r.score ? (
             <>
               <div className="sc num">
                 {r.score.away} – {r.score.home}
               </div>
-              <div className="who">{r.winner?.name || (r.winner ? 'Unclaimed' : 'Waiting on draw')}</div>
+              <div className="who">{r.winner?.name || (r.winner ? 'Unclaimed' : !r.pct ? (free ? 'Not scored' : 'No payout') : 'Waiting on draw')}</div>
               {pool && r.winner?.name && (
                 <button type="button" className="btn sm share-win" disabled={sharing === r.period} onClick={() => share(r)}>
                   {sharing === r.period ? 'Making image…' : 'Share win'}
@@ -206,7 +207,7 @@ export function Board({ data, mode = 'view', selected, mine, onCell, showPaid, k
   let currentIdx = null;
   let hitRow = null;
   let hitCol = null;
-  if (drawn && pool.game && pool.game.state === 'in') {
+  if (drawn && pool.game && pool.game.state === 'in' && Number.isFinite(pool.game.home) && Number.isFinite(pool.game.away)) {
     hitRow = pool.rowDigits.indexOf(pool.game.home % 10);
     hitCol = pool.colDigits.indexOf(pool.game.away % 10);
     currentIdx = hitRow * 10 + hitCol;
@@ -249,7 +250,7 @@ export function Board({ data, mode = 'view', selected, mine, onCell, showPaid, k
         aria-label={sq ? `Square ${i}, ${sq.name}` : `Square ${i}, open`}
       >
         {w && <span className="wtag">{w.join('·')}</span>}
-        {sq ? <span className="nm"><span className="nm-full">{shortName(sq.name)}</span><span className="nm-tiny">{tinyName(sq.name)}</span></span> : <span className="plus">{isSel ? '✓' : pool.status === 'open' ? '+' : ''}</span>}
+        {sq ? <span className="nm"><span className="nm-full">{shortName(sq.name)}</span><span className="nm-tiny">{tinyName(sq.name)}</span></span> : <span className="plus">{isSel ? '✓' : pool.status === 'open' && pool.activated !== false ? '+' : ''}</span>}
         {showPaid && sq && <span className={sq.paid ? 'paid' : 'unpaid'} />}
       </div>,
     );
@@ -258,7 +259,7 @@ export function Board({ data, mode = 'view', selected, mine, onCell, showPaid, k
   return (
     <div className="board-scroll">
       <div className={`board ${interactive ? '' : 'readonly'}`}>
-        <div className="corner">{drawn ? '' : 'Numbers drawn when board locks'}</div>
+        <div className="corner">{drawn ? '' : 'Awaiting draw'}</div>
         <div className="axis-top" style={{ background: awayC }}>{pool.away.name}</div>
         <div className="axis-side" style={{ background: homeC }}>{pool.home.name}</div>
         {Array.from({ length: 10 }, (_, c) => (
@@ -293,12 +294,36 @@ export function DrawTimestamp({ drawnAt }) {
 
 export function DrawVerification({ pool, inline = false }) {
   if (!pool.drawSeed) return null;
+  const fingerprint = JSON.stringify([pool.drawSeed, pool.rowDigits, pool.colDigits]);
+  return <DrawCheck key={fingerprint} pool={pool} inline={inline} />;
+}
+
+function DrawCheck({ pool, inline }) {
+  const [result, setResult] = useState('');
+  const check = async () => {
+    setResult('checking');
+    try {
+      setResult(await verifyDraw(pool) ? 'verified' : 'mismatch');
+    } catch {
+      setResult('unavailable');
+    }
+  };
   return (
-    <details className={`${inline ? 'board-draw-verification no-print' : 'card'} small muted draw-verification`}>
-      <summary>Draw verification</summary>
-      <p>Numbers were drawn {fmtTime(pool.drawnAt)}. This seed can be used to reproduce the row and column order.</p>
-      <code>{pool.drawSeed}</code>
-    </details>
+    <div className={`${inline ? 'board-draw-verification no-print' : 'card'} small muted draw-verification`}>
+      <button className="btn sm" type="button" onClick={check} disabled={result === 'checking'}>
+        {result === 'checking' ? 'Checking…' : 'Verify draw'}
+      </button>
+      <div role="status">
+        {result === 'verified' && <span style={{ color: 'var(--green)' }}>✓ Verified. Both number orders match the seed.</span>}
+        {result === 'mismatch' && <span className="error">Numbers do not match. Check with the commissioner before paying out.</span>}
+        {result === 'unavailable' && 'Unable to verify. Open the secure board link in a modern browser and try again.'}
+      </div>
+      <details>
+        <summary>Draw verification</summary>
+        <p>Drawn {fmtTime(pool.drawnAt)}. Your device checks both number orders against this published seed.</p>
+        <code>{pool.drawSeed}</code>
+      </details>
+    </div>
   );
 }
 

@@ -88,6 +88,8 @@ async function getPool(slug) {
   return rows[0] || null;
 }
 
+const contactKey = (contact) => contact.trim().toLowerCase();
+
 async function loadPoolBundle(pool, { admin = false } = {}) {
   const [sq, sc, an] = await Promise.all([
     query('SELECT * FROM squares WHERE pool_id = $1 ORDER BY idx', [pool.id]),
@@ -136,13 +138,15 @@ async function loadPoolBundle(pool, { admin = false } = {}) {
   if (admin) {
     const { rows } = await query('SELECT at, actor, action, detail FROM audit WHERE pool_id = $1 ORDER BY at DESC, id DESC LIMIT 300', [pool.id]);
     out.audit = rows;
+    if (pool.drawn_at) out.pool.canResetDraw = await canResetDraw({ query }, pool);
     const players = new Map();
     for (const s of squares) {
-      const p = players.get(s.player_key) || { key: s.player_key, name: s.player_name, contact: s.contact, squares: 0, paid: 0 };
+      // Legacy boards may have multiple contacts under one name.
+      const group = JSON.stringify([s.player_key, contactKey(s.contact)]);
+      const p = players.get(group) || { key: s.player_key, name: s.player_name, contact: s.contact, squares: 0, paid: 0 };
       p.squares += 1;
       if (s.paid) p.paid += 1;
-      if (!p.contact && s.contact) p.contact = s.contact;
-      players.set(s.player_key, p);
+      players.set(group, p);
     }
     out.players = [...players.values()].sort((a, b) => a.name.localeCompare(b.name));
     const subscribed = new Set(squares.filter((s) => s.updates_ok && isEmail(s.contact)).map((s) => s.player_key));
@@ -249,15 +253,23 @@ app.post('/api/pools/:slug/claim', async (req, res) => {
       const pool = rows[0];
       if (!pool) throw Object.assign(new Error('Pool not found'), { status: 404 });
       if (!pool.activated) throw new Error("This board isn't active yet. The commissioner needs to finish setting it up.");
-      if (pool.status !== 'open') throw new Error('This board is locked. Ask the commissioner for help.');
+      if (pool.drawn_at || pool.status !== 'open') throw new Error('This board is locked. Ask the commissioner for help.');
       const taken = await q.query('SELECT idx FROM squares WHERE pool_id = $1 AND idx = ANY($2::smallint[])', [pool.id, indices]);
       if (taken.rows.length) {
         const list = taken.rows.map((r) => r.idx).join(', ');
         throw Object.assign(new Error(`Someone just grabbed square${taken.rows.length > 1 ? 's' : ''} ${list}. Pick again.`), { status: 409 });
       }
+      const { rows: existing } = await q.query(
+        'SELECT claim_token, contact FROM squares WHERE pool_id=$1 AND player_key=$2', [pool.id, key],
+      );
+      // Recognize returning guests by a private token already stored on their device.
+      if (existing.length) {
+        const proof = hashToken(req.body.previousToken || '');
+        const sameGuest = existing.some((s) => s.claim_token === proof && contactKey(s.contact) === contactKey(contact));
+        if (!sameGuest) throw new Error('That name is taken. Add a last initial or use your original device and contact.');
+      }
       if (pool.max_per_player > 0) {
-        const mine = await q.query('SELECT COUNT(*)::int AS n FROM squares WHERE pool_id = $1 AND player_key = $2', [pool.id, key]);
-        const have = mine.rows[0].n;
+        const have = existing.length;
         if (have + indices.length > pool.max_per_player) {
           throw new Error(`Limit is ${pool.max_per_player} squares per player. You have ${have}.`);
         }
@@ -272,7 +284,7 @@ app.post('/api/pools/:slug/claim', async (req, res) => {
         out.push({ idx, token });
       }
       // Opting in (or out) on a new claim applies to all of this player's squares on the board.
-      if (contact) await q.query('UPDATE squares SET updates_ok = $3 WHERE pool_id = $1 AND player_key = $2', [pool.id, key, updatesOk]);
+      if (contact) await q.query('UPDATE squares SET updates_ok = $3 WHERE pool_id = $1 AND player_key = $2 AND lower(trim(contact)) = $4', [pool.id, key, updatesOk, contactKey(contact)]);
       await audit(q, pool.id, name, 'claim', { squares: indices });
       await autoDrawIfFull(q, pool.id);
       return out;
@@ -290,13 +302,18 @@ app.post('/api/pools/:slug/release', async (req, res) => {
   const token = String(req.body?.token || '');
   const pool = await getPool(req.params.slug);
   if (!pool) return bad(res, 'Pool not found', 404);
-  if (pool.status !== 'open') return bad(res, 'Board is locked');
-  const { rows } = await query(
-    'DELETE FROM squares WHERE pool_id = $1 AND idx = $2 AND claim_token = $3 AND paid = false RETURNING player_name',
-    [pool.id, idx, hashToken(token)],
-  );
-  if (!rows.length) return bad(res, 'Could not release that square (it may already be marked paid).', 403);
-  await audit({ query }, pool.id, rows[0].player_name, 'release', { square: idx });
+  const released = await tx(async (q) => {
+    const current = await lockPool(q, pool.id);
+    if (!current || current.status !== 'open' || current.drawn_at) return false;
+    const { rows } = await q.query(
+      'DELETE FROM squares WHERE pool_id = $1 AND idx = $2 AND claim_token = $3 AND paid = false RETURNING player_name',
+      [pool.id, idx, hashToken(token)],
+    );
+    if (!rows.length) return false;
+    await audit(q, pool.id, rows[0].player_name, 'release', { square: idx });
+    return true;
+  });
+  if (!released) return bad(res, 'Could not release that square. It may be paid or the board may be locked.', 403);
   notify(pool.slug);
   res.json({ ok: true });
 });
@@ -535,6 +552,44 @@ async function adminPool(req, res) {
   return pool;
 }
 
+// Serialize roster, terms and score edits with guest claims and automatic draws.
+async function lockPool(q, id) {
+  return (await q.query('SELECT * FROM pools WHERE id=$1 FOR UPDATE', [id])).rows[0];
+}
+
+function rejectEdit(message, status = 409) {
+  throw Object.assign(new Error(message), { status });
+}
+
+async function canResetDraw(q, pool) {
+  if (!pool.drawn_at || ['live', 'final'].includes(pool.status) || ['in', 'post'].includes(pool.game_state?.state)) return false;
+  const { rows } = await q.query(
+    `SELECT 1 FROM scores WHERE pool_id=$1
+     UNION ALL SELECT 1 FROM audit WHERE pool_id=$1 AND (action IN ('score_manual','score_auto','score_cleared')
+       OR (action='status' AND detail->>'to' IN ('live','final'))) LIMIT 1`, [pool.id],
+  );
+  return !rows.length;
+}
+
+function editPool(change) {
+  return async (req, res) => {
+    const pool = await adminPool(req, res);
+    if (!pool) return;
+    try {
+      const result = await tx(async (q) => {
+        const current = await lockPool(q, pool.id);
+        if (!current) rejectEdit('Board no longer available.');
+        return change(q, current, req);
+      });
+      notify(pool.slug);
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      if (err.status) return bad(res, err.message, err.status);
+      throw err;
+    }
+  };
+}
+
 app.post('/api/admin/pools/:slug/checkout', async (req, res) => {
   const pool = await adminPool(req, res);
   if (!pool) return;
@@ -571,19 +626,21 @@ app.get('/api/admin/pools/:slug', async (req, res) => {
   if (pool) res.json(await loadPoolBundle(pool, { admin: true }));
 });
 
-app.patch('/api/admin/pools/:slug', async (req, res) => {
-  const pool = await adminPool(req, res);
-  if (!pool) return;
+app.patch('/api/admin/pools/:slug', editPool(async (q, pool, req) => {
   const b = req.body || {};
   const payouts = readPayouts(b, pool.league, pool.scoring_format, pool.payouts);
-  if (Object.values(payouts).reduce((total, pct) => total + pct, 0) > 100) return bad(res, 'Payouts add up to more than 100%');
-  await query(
+  if (Object.values(payouts).reduce((total, pct) => total + pct, 0) > 100) rejectEdit('Payouts add up to more than 100%', 400);
+  const price = b.priceCents != null ? Math.max(0, Math.round(Number(b.priceCents) || 0)) : pool.price_cents;
+  if (pool.drawn_at && (price !== pool.price_cents || Object.keys(payouts).some((p) => payouts[p] !== Number(pool.payouts[p] || 0)))) {
+    rejectEdit('Price and payouts are locked after the draw.');
+  }
+  await q.query(
     `UPDATE pools SET name=$2, price_cents=$3, max_per_player=$4, payouts=$5::jsonb, notes=$6, payment_info=$7,
        auto_draw=$8, email_winners=$9 WHERE id=$1`,
     [
       pool.id,
       cleanText(b.name ?? pool.name, 80) || pool.name,
-      b.priceCents != null ? Math.max(0, Math.round(Number(b.priceCents) || 0)) : pool.price_cents,
+      price,
       b.maxPerPlayer != null ? Math.max(0, Math.min(100, parseInt(b.maxPerPlayer, 10) || 0)) : pool.max_per_player,
       JSON.stringify(payouts),
       b.notes != null ? cleanText(b.notes, 1000) : pool.notes,
@@ -592,12 +649,10 @@ app.patch('/api/admin/pools/:slug', async (req, res) => {
       typeof b.emailWinners === 'boolean' ? b.emailWinners : pool.email_winners,
     ],
   );
-  await audit({ query }, pool.id, 'commissioner', 'update_settings', null);
+  await audit(q, pool.id, 'commissioner', 'update_settings', null);
   // Turning auto-draw on for a board that is already full draws right away.
-  await autoDrawIfFull({ query }, pool.id);
-  notify(pool.slug);
-  res.json({ ok: true });
-});
+  await autoDrawIfFull(q, pool.id);
+}));
 
 app.delete('/api/admin/pools/:slug', async (req, res) => {
   const pool = await adminPool(req, res);
@@ -625,26 +680,36 @@ app.post('/api/admin/pools/:slug/squares/bulk', async (req, res) => {
 
   try {
     await tx(async (q) => {
-      const locked = await q.query('SELECT status, max_per_player FROM pools WHERE id = $1 FOR UPDATE', [pool.id]);
+      const locked = await q.query('SELECT status, drawn_at, max_per_player FROM pools WHERE id = $1 FOR UPDATE', [pool.id]);
       const current = locked.rows[0];
       if (!current) throw Object.assign(new Error('Pool not found'), { status: 404 });
-      if (current.status !== 'open') throw Object.assign(new Error('Bulk add is available while the board is open.'), { status: 409 });
-      if (current.max_per_player > 0) {
-        const existing = await q.query('SELECT player_key, COUNT(*)::int AS count FROM squares WHERE pool_id = $1 GROUP BY player_key', [pool.id]);
-        const totals = new Map(existing.rows.map((row) => [row.player_key, row.count]));
-        keys.forEach((key, i) => {
-          const total = (totals.get(key) || 0) + 1;
-          if (total > current.max_per_player) {
-            throw Object.assign(new Error(`${names[i]} exceeds the limit of ${current.max_per_player} squares per player.`), { status: 400 });
-          }
-          totals.set(key, total);
-        });
+      if (current.drawn_at || current.status !== 'open') throw Object.assign(new Error('Bulk add is available while the board is open.'), { status: 409 });
+      // A repeat in bulk add is an extra square for an existing player.
+      const existing = await q.query('SELECT player_key, contact FROM squares WHERE pool_id=$1', [pool.id]);
+      const contacts = new Map();
+      const totals = new Map();
+      for (const row of existing.rows) {
+        const key = row.player_key;
+        const values = contacts.get(key) || new Map();
+        values.set(contactKey(row.contact), row.contact);
+        contacts.set(key, values);
+        totals.set(key, (totals.get(key) || 0) + 1);
       }
+      const assignedContacts = keys.map((key, i) => {
+        const total = (totals.get(key) || 0) + 1;
+        if (current.max_per_player > 0 && total > current.max_per_player) {
+          rejectEdit(`${names[i]} exceeds the limit of ${current.max_per_player} squares per player.`, 400);
+        }
+        totals.set(key, total);
+        const values = contacts.get(key);
+        if (values?.size > 1) rejectEdit(`Multiple contacts use ${names[i]}. Choose a distinct name.`);
+        return values ? values.values().next().value : '';
+      });
       const inserted = await q.query(
-        `INSERT INTO squares (pool_id, idx, player_name, player_key)
-         SELECT $1, idx, name, key FROM unnest($2::smallint[], $3::text[], $4::text[]) AS entry(idx, name, key)
+        `INSERT INTO squares (pool_id, idx, player_name, player_key, contact)
+         SELECT $1, idx, name, key, contact FROM unnest($2::smallint[], $3::text[], $4::text[], $5::text[]) AS entry(idx, name, key, contact)
          ON CONFLICT (pool_id, idx) DO NOTHING RETURNING idx`,
-        [pool.id, indices, names, keys],
+        [pool.id, indices, names, keys, assignedContacts],
       );
       if (inserted.rows.length !== indices.length) {
         throw Object.assign(new Error('A square in your preview was just claimed. Review the open squares and preview again.'), { status: 409 });
@@ -660,123 +725,113 @@ app.post('/api/admin/pools/:slug/squares/bulk', async (req, res) => {
   res.json({ assigned: indices.length });
 });
 
-app.put('/api/admin/pools/:slug/squares/:idx', async (req, res) => {
-  const pool = await adminPool(req, res);
-  if (!pool) return;
+app.put('/api/admin/pools/:slug/squares/:idx', editPool(async (q, pool, req) => {
+  if (pool.drawn_at) rejectEdit('Square ownership is locked after the draw. You can still record payments.');
   const idx = Number(req.params.idx);
-  if (!Number.isInteger(idx) || idx < 0 || idx > 99) return bad(res, 'Bad square');
+  if (!Number.isInteger(idx) || idx < 0 || idx > 99) rejectEdit('Bad square', 400);
   const name = cleanText(req.body?.name, 40);
-  if (!name) return bad(res, 'Name required');
+  if (!name) rejectEdit('Name required', 400);
   const contact = cleanText(req.body?.contact, 80);
   const paid = !!req.body?.paid;
-  const { rows } = await query('SELECT player_name FROM squares WHERE pool_id=$1 AND idx=$2', [pool.id, idx]);
-  await query(
+  const key = playerKey(name);
+  const { rows } = await q.query('SELECT * FROM squares WHERE pool_id=$1 AND idx=$2', [pool.id, idx]);
+  const old = rows[0];
+  const others = await q.query('SELECT contact FROM squares WHERE pool_id=$1 AND player_key=$2 AND idx<>$3', [pool.id, key, idx]);
+  if (others.rows.some((s) => contactKey(s.contact) !== contactKey(contact))) {
+    rejectEdit('That name has another contact. Add a last initial to distinguish the players.');
+  }
+  const same = old?.player_key === key && contactKey(old.contact) === contactKey(contact);
+  await q.query(
     `INSERT INTO squares (pool_id, idx, player_name, player_key, contact, paid) VALUES ($1,$2,$3,$4,$5,$6)
-     ON CONFLICT (pool_id, idx) DO UPDATE SET player_name=$3, player_key=$4, contact=$5, paid=$6, claim_token=NULL`,
-    [pool.id, idx, name, playerKey(name), contact, paid],
+     ON CONFLICT (pool_id, idx) DO UPDATE SET player_name=$3, player_key=$4, contact=$5, paid=$6,
+       claim_token=$7, updates_ok=$8`,
+    [pool.id, idx, name, key, contact, paid, same ? old.claim_token : null, same && old.updates_ok],
   );
-  await audit({ query }, pool.id, 'commissioner', rows.length ? 'reassign_square' : 'assign_square', {
+  await audit(q, pool.id, 'commissioner', rows.length ? 'reassign_square' : 'assign_square', {
     square: idx, to: name, from: rows[0]?.player_name || null,
   });
-  if (!rows.length) await autoDrawIfFull({ query }, pool.id);
-  notify(pool.slug);
-  res.json({ ok: true });
-});
+  if (!rows.length) await autoDrawIfFull(q, pool.id);
+}));
 
-app.patch('/api/admin/pools/:slug/squares/:idx', async (req, res) => {
-  const pool = await adminPool(req, res);
-  if (!pool) return;
+app.patch('/api/admin/pools/:slug/squares/:idx', editPool(async (q, pool, req) => {
   const paid = !!req.body?.paid;
-  const { rows } = await query('UPDATE squares SET paid=$3 WHERE pool_id=$1 AND idx=$2 RETURNING player_name', [pool.id, Number(req.params.idx), paid]);
-  if (!rows.length) return bad(res, 'Square is empty', 404);
-  await audit({ query }, pool.id, 'commissioner', paid ? 'mark_paid' : 'mark_unpaid', { square: Number(req.params.idx), player: rows[0].player_name });
-  notify(pool.slug);
-  res.json({ ok: true });
-});
+  const { rows } = await q.query('UPDATE squares SET paid=$3 WHERE pool_id=$1 AND idx=$2 RETURNING player_name, contact', [pool.id, Number(req.params.idx), paid]);
+  if (!rows.length) rejectEdit('Square is empty', 404);
+  const { name, contact } = req.body || {};
+  if (name != null && (rows[0].player_name !== name || rows[0].contact !== contact)) rejectEdit('Player changed. Refresh the board.');
+  await audit(q, pool.id, 'commissioner', paid ? 'mark_paid' : 'mark_unpaid', { square: Number(req.params.idx), player: rows[0].player_name });
+}));
 
-app.delete('/api/admin/pools/:slug/squares/:idx', async (req, res) => {
-  const pool = await adminPool(req, res);
-  if (!pool) return;
-  const { rows } = await query('DELETE FROM squares WHERE pool_id=$1 AND idx=$2 RETURNING player_name', [pool.id, Number(req.params.idx)]);
-  if (rows.length) await audit({ query }, pool.id, 'commissioner', 'clear_square', { square: Number(req.params.idx), player: rows[0].player_name });
-  notify(pool.slug);
-  res.json({ ok: true });
-});
+app.delete('/api/admin/pools/:slug/squares/:idx', editPool(async (q, pool, req) => {
+  if (pool.drawn_at) rejectEdit('Square ownership is locked after the draw. You can still record payments.');
+  const { rows } = await q.query('DELETE FROM squares WHERE pool_id=$1 AND idx=$2 RETURNING player_name', [pool.id, Number(req.params.idx)]);
+  if (rows.length) await audit(q, pool.id, 'commissioner', 'clear_square', { square: Number(req.params.idx), player: rows[0].player_name });
+}));
 
-app.post('/api/admin/pools/:slug/players/paid', async (req, res) => {
-  const pool = await adminPool(req, res);
-  if (!pool) return;
+app.post('/api/admin/pools/:slug/players/paid', editPool(async (q, pool, req) => {
   const key = String(req.body?.key || '');
   const paid = !!req.body?.paid;
-  const { rows } = await query('UPDATE squares SET paid=$3 WHERE pool_id=$1 AND player_key=$2 RETURNING idx, player_name', [pool.id, key, paid]);
+  const candidates = await q.query('SELECT idx, contact FROM squares WHERE pool_id=$1 AND player_key=$2', [pool.id, key]);
+  const groups = new Set(candidates.rows.map((s) => contactKey(s.contact)));
+  if (req.body?.contact == null && groups.size > 1) rejectEdit('Choose the player by contact before marking payments.');
+  const contact = contactKey(String(req.body?.contact ?? candidates.rows[0]?.contact ?? ''));
+  const indices = candidates.rows.filter((s) => contactKey(s.contact) === contact).map((s) => s.idx);
+  if (!indices.length) rejectEdit('Player changed. Refresh the board.');
+  const { rows } = await q.query('UPDATE squares SET paid=$3 WHERE pool_id=$1 AND idx=ANY($2::smallint[]) RETURNING idx, player_name', [pool.id, indices, paid]);
   if (rows.length) {
-    await audit({ query }, pool.id, 'commissioner', paid ? 'mark_player_paid' : 'mark_player_unpaid', {
+    await audit(q, pool.id, 'commissioner', paid ? 'mark_player_paid' : 'mark_player_unpaid', {
       player: rows[0].player_name, squares: rows.map((r) => r.idx),
     });
   }
-  notify(pool.slug);
-  res.json({ ok: true, updated: rows.length });
-});
+  return { updated: rows.length };
+}));
 
-app.post('/api/admin/pools/:slug/status', async (req, res) => {
-  const pool = await adminPool(req, res);
-  if (!pool) return;
+app.post('/api/admin/pools/:slug/status', editPool(async (q, pool, req) => {
   const status = String(req.body?.status || '');
-  if (!STATUSES.includes(status)) return bad(res, 'Bad status');
-  if (status === 'open' && pool.drawn_at) return bad(res, 'Numbers are drawn. Reset the draw before reopening.');
-  if ((status === 'live' || status === 'final') && !pool.drawn_at) return bad(res, 'Draw the numbers first');
-  await query('UPDATE pools SET status=$2 WHERE id=$1', [pool.id, status]);
-  await audit({ query }, pool.id, 'commissioner', 'status', { from: pool.status, to: status });
-  notify(pool.slug);
-  res.json({ ok: true });
-});
+  if (!STATUSES.includes(status)) rejectEdit('Bad status', 400);
+  if (status === 'open' && pool.drawn_at) rejectEdit('Numbers are drawn. Reset the draw before reopening.', 400);
+  if ((status === 'live' || status === 'final') && !pool.drawn_at) rejectEdit('Draw the numbers first', 400);
+  await q.query('UPDATE pools SET status=$2 WHERE id=$1', [pool.id, status]);
+  await audit(q, pool.id, 'commissioner', 'status', { from: pool.status, to: status });
+}));
 
-app.post('/api/admin/pools/:slug/draw', async (req, res) => {
-  const pool = await adminPool(req, res);
-  if (!pool) return;
-  if (pool.drawn_at || !(await applyDraw({ query }, pool.id, 'commissioner'))) return bad(res, 'Numbers are already drawn');
-  notify(pool.slug);
-  res.json({ ok: true });
-});
+app.post('/api/admin/pools/:slug/draw', editPool(async (q, pool, req) => {
+  if (!pool.activated) rejectEdit('Activate this board first.');
+  if (pool.drawn_at || !(await applyDraw(q, pool.id, 'commissioner'))) rejectEdit('Numbers are already drawn', 400);
+}));
 
-app.post('/api/admin/pools/:slug/reset-draw', async (req, res) => {
-  const pool = await adminPool(req, res);
-  if (!pool) return;
-  const sc = await query('SELECT COUNT(*)::int AS n FROM scores WHERE pool_id=$1', [pool.id]);
-  if (sc.rows[0].n > 0) return bad(res, 'Scores are already recorded. Clear them before resetting the draw.');
-  await query(`UPDATE pools SET row_digits=NULL, col_digits=NULL, draw_seed=NULL, drawn_at=NULL, status='locked' WHERE id=$1`, [pool.id]);
-  await audit({ query }, pool.id, 'commissioner', 'reset_draw', { previous: { rows: pool.row_digits, cols: pool.col_digits, seed: pool.draw_seed } });
-  notify(pool.slug);
-  res.json({ ok: true });
-});
+app.post('/api/admin/pools/:slug/reset-draw', editPool(async (q, pool, req) => {
+  if (!pool.drawn_at || req.body?.confirm !== pool.draw_seed) rejectEdit('Confirm the current draw before resetting.');
+  if (!(await canResetDraw(q, pool))) rejectEdit('The draw cannot be reset once play or scoring has started.');
+  await q.query(`UPDATE pools SET row_digits=NULL, col_digits=NULL, draw_seed=NULL, drawn_at=NULL, status='locked', auto_draw=false WHERE id=$1`, [pool.id]);
+  await audit(q, pool.id, 'commissioner', 'reset_draw', { previous: { rows: pool.row_digits, cols: pool.col_digits, seed: pool.draw_seed } });
+}));
 
-app.put('/api/admin/pools/:slug/scores/:period', async (req, res) => {
-  const pool = await adminPool(req, res);
-  if (!pool) return;
+const editScore = editPool(async (q, pool, req) => {
   const period = req.params.period;
-  if (!periodsFor(pool.league, pool.scoring_format).includes(period)) return bad(res, 'Bad period');
-  const home = parseInt(req.body?.home, 10);
-  const away = parseInt(req.body?.away, 10);
-  if (!(home >= 0 && away >= 0 && home < 1000 && away < 1000)) return bad(res, 'Enter both scores');
-  await query(
+  if (!periodsFor(pool.league, pool.scoring_format).includes(period)) rejectEdit('Bad period', 400);
+  const previous = (await q.query('SELECT home, away, source FROM scores WHERE pool_id=$1 AND period=$2', [pool.id, period])).rows[0];
+  const expected = req.body?.previous;
+  if (previous?.home !== expected?.home || previous?.away !== expected?.away || previous?.source !== expected?.source) {
+    rejectEdit('Confirm the current score before correcting it.');
+  }
+  if (req.method === 'DELETE') {
+    if (!previous) rejectEdit('No score to clear.');
+    await q.query('DELETE FROM scores WHERE pool_id=$1 AND period=$2', [pool.id, period]);
+    await audit(q, pool.id, 'commissioner', 'score_cleared', { period, previous });
+    return;
+  }
+  const { home, away } = req.body || {};
+  if (![home, away].every((v) => /^\d{1,3}$/.test(String(v)))) rejectEdit('Enter both scores', 400);
+  await q.query(
     `INSERT INTO scores (pool_id, period, home, away, source) VALUES ($1,$2,$3,$4,'manual')
      ON CONFLICT (pool_id, period) DO UPDATE SET home=$3, away=$4, source='manual', updated_at=now()`,
-    [pool.id, period, home, away],
+    [pool.id, period, Number(home), Number(away)],
   );
-  await audit({ query }, pool.id, 'commissioner', 'score_manual', { period, home, away });
-  notify(pool.slug);
-  res.json({ ok: true });
+  await audit(q, pool.id, 'commissioner', 'score_manual', { period, home: Number(home), away: Number(away), previous });
 });
-
-app.delete('/api/admin/pools/:slug/scores/:period', async (req, res) => {
-  const pool = await adminPool(req, res);
-  if (!pool) return;
-  if (!periodsFor(pool.league, pool.scoring_format).includes(req.params.period)) return bad(res, 'Bad period');
-  await query('DELETE FROM scores WHERE pool_id=$1 AND period=$2', [pool.id, req.params.period]);
-  await audit({ query }, pool.id, 'commissioner', 'score_cleared', { period: req.params.period });
-  notify(pool.slug);
-  res.json({ ok: true });
-});
+app.put('/api/admin/pools/:slug/scores/:period', editScore);
+app.delete('/api/admin/pools/:slug/scores/:period', editScore);
 
 app.post('/api/admin/pools/:slug/announcements', async (req, res) => {
   const pool = await adminPool(req, res);
@@ -833,38 +888,47 @@ app.use('/api', (_req, res) => bad(res, 'Not found', 404));
 // ---------- Live score poller ----------
 async function syncPool(pool, force = false, event = null) {
   const ev = event || (await fetchEvent(pool.league, pool.espn_event_id));
-  await query('UPDATE pools SET game_state=$2::jsonb WHERE id=$1', [
+  await tx(async (q) => {
+    const current = await lockPool(q, pool.id);
+    if (current) await saveGame(q, current, ev);
+  });
+  notify(pool.slug);
+  return force;
+}
+
+async function saveGame(q, pool, ev) {
+  const periods = periodsFor(pool.league, pool.scoring_format);
+  const pending = ev.pending.filter((period) => periods.includes(period));
+  await q.query('UPDATE pools SET game_state=$2::jsonb WHERE id=$1', [
     pool.id,
-    JSON.stringify({ state: ev.state, detail: ev.detail, period: ev.period, clock: ev.clock, home: ev.home.score, away: ev.away.score, updatedAt: new Date().toISOString() }),
+    JSON.stringify({ state: ev.state, detail: ev.detail, period: ev.period, pending, home: ev.home.score, away: ev.away.score, updatedAt: new Date().toISOString() }),
   ]);
   if (pool.drawn_at) {
-    const existing = await query('SELECT period, source, home, away FROM scores WHERE pool_id=$1', [pool.id]);
+    const existing = await q.query('SELECT period, source, home, away FROM scores WHERE pool_id=$1', [pool.id]);
     const byPeriod = new Map(existing.rows.map((r) => [r.period, r]));
-    for (const period of periodsFor(pool.league, pool.scoring_format)) {
+    for (const period of periods) {
       const s = ev.scores[period];
       if (!s) continue;
       const cur = byPeriod.get(period);
       if (cur && (cur.source === 'manual' || (cur.home === s.home && cur.away === s.away))) continue;
-      const updated = await query(
+      const updated = await q.query(
         `INSERT INTO scores (pool_id, period, home, away, source) VALUES ($1,$2,$3,$4,'live')
          ON CONFLICT (pool_id, period) DO UPDATE SET home=$3, away=$4, source='live', updated_at=now()
          WHERE scores.source <> 'manual' RETURNING period`,
         [pool.id, period, s.home, s.away],
       );
       if (updated.rows.length) {
-        await audit({ query }, pool.id, 'live scores', 'score_auto', { period, home: s.home, away: s.away });
+        await audit(q, pool.id, 'live scores', 'score_auto', { period, home: s.home, away: s.away });
       }
     }
     let next = pool.status;
     if (ev.state === 'in' && pool.status === 'locked') next = 'live';
     if (ev.state === 'post' && ev.scores.final) next = 'final';
     if (next !== pool.status) {
-      await query('UPDATE pools SET status=$2 WHERE id=$1', [pool.id, next]);
-      await audit({ query }, pool.id, 'live scores', 'status', { from: pool.status, to: next });
+      await q.query('UPDATE pools SET status=$2 WHERE id=$1', [pool.id, next]);
+      await audit(q, pool.id, 'live scores', 'status', { from: pool.status, to: next });
     }
   }
-  notify(pool.slug);
-  return force;
 }
 
 let polling = false;
@@ -875,9 +939,12 @@ async function pollLive() {
     const { rows } = await query(
       `SELECT * FROM pools p WHERE espn_event_id IS NOT NULL AND activated
          AND (status <> 'final' OR (
-           scoring_format = 'overtime' AND drawn_at IS NOT NULL
-           AND COALESCE(game_time, drawn_at) > now() - interval '12 hours'
-           AND NOT EXISTS (SELECT 1 FROM scores s WHERE s.pool_id = p.id AND s.period = 'q4')
+           drawn_at IS NOT NULL AND COALESCE(game_time, drawn_at) > now() - interval '12 hours'
+           AND (
+             (scoring_format = 'overtime' AND NOT EXISTS (SELECT 1 FROM scores s WHERE s.pool_id = p.id AND s.period = 'q4'))
+             OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(game_state->'pending') AS missing(period)
+                        WHERE NOT EXISTS (SELECT 1 FROM scores s WHERE s.pool_id=p.id AND s.period=missing.period))
+           )
          ))
          AND (game_time IS NULL OR game_time < now() + interval '30 minutes')
          AND (game_time IS NULL OR game_time > now() - interval '12 hours')`,

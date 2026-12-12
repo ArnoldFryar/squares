@@ -155,6 +155,13 @@ test('auto-draw fills, winner emails and board reminders run once each', { timeo
   const quietDigits = (await request(quiet.admin, { cookie })).body.pool;
   assert.equal((await putScore(quiet.admin, 'q1', { home: quietDigits.rowDigits[9], away: quietDigits.colDigits[9] })).status, 200);
 
+  // A zero-percent quarter records the score without emailing a winner.
+  const finalOnly = await board({ payouts: { q1: 0, q2: 0, q3: 0, final: 100 } });
+  await post(finalOnly.guest + '/claim', { name: 'Zero', contact: 'zero@example.test', indices: [0] });
+  await post(finalOnly.admin + '/draw', {}, cookie);
+  const digits = (await request(finalOnly.admin, { cookie })).body.pool;
+  assert.equal((await putScore(finalOnly.admin, 'q1', { home: digits.rowDigits[0], away: digits.colDigits[0] })).status, 200);
+
   // Reminder: a board two hours out with open squares emails the commissioner once.
   const soon = await board({ gameTime: new Date(Date.now() + 2 * 3600 * 1000).toISOString() });
   assert.equal((await fill(soon.admin, 0, 40)).status, 200);
