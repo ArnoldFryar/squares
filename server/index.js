@@ -6,14 +6,14 @@ import { EventEmitter } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import QRCode from 'qrcode';
 import { initDb, query, tx } from './db.js';
-import { loadUser, requireUser, requireOwner, setSession, clearSession, hashPassword, verifyPassword, normEmail, validEmail, isOwnerEmail, rateLimit, makeResetToken, readResetToken, signValue, checkSigned } from './auth.js';
+import { loadUser, requireUser, requireOwner, setSession, clearSession, hashPassword, verifyPassword, normEmail, validEmail, isOwnerEmail, rateLimit, makeResetToken, readResetToken, checkSigned } from './auth.js';
 import { emailEnabled, sendEmail } from './email.js';
 import { billing, freeBoardsLeft, activationForNewPool, createCheckout, confirmSession, settleSession, parseWebhook } from './billing.js';
 import { LEAGUES, listGames, fetchEvent, hasScoresKey } from './scores.js';
 import { newDraw, computeResults, slugify, playerKey, hashToken } from './logic.js';
 import { SCORING_FORMATS, defaultPayouts, periodsFor } from '../shared/scoring.js';
 import { captureSignupSource, clearSignupSource, readSignupSource } from './signup-source.js';
-import { runEmailJobs, sendAnnouncementEmails, isEmail } from './alerts.js';
+import { runEmailJobs, sendAnnouncementEmails, isEmail, unsubValue } from './alerts.js';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -28,10 +28,9 @@ app.post('/api/stripe/webhook', express.raw({ type: 'application/json', limit: '
   }
   if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
     const r = await settleSession(event.data.object);
-    if (r?.newlyActivated) {
-      await audit({ query }, r.poolId, 'billing', 'activated', { via: 'webhook' });
-      notify(r.slug);
-    }
+    if (r?.newlyActivated) await audit({ query }, r.poolId, 'billing', 'activated', { via: 'webhook' });
+    // A board filled before payment draws as soon as it is paid for.
+    if (r?.slug && ((await autoDrawIfFull({ query }, r.poolId)) || r.newlyActivated)) notify(r.slug);
   }
   res.json({ received: true });
 });
@@ -219,12 +218,6 @@ async function emailedAnnouncementsToday(poolId) {
     [poolId],
   );
   return rows[0].n;
-}
-
-const unsubValue = (poolId, key) => `unsub:${poolId}:${key}`;
-function unsubscribeLinks(pool, key) {
-  const q = `k=${encodeURIComponent(key)}&t=${signValue(unsubValue(pool.id, key))}`;
-  return { page: `${SITE_URL}/p/${pool.slug}/unsubscribe?${q}`, oneClick: `${SITE_URL}/api/pools/${pool.slug}/unsubscribe?${q}` };
 }
 
 // Stops commissioner update emails for one player on one board. Works from the email's
@@ -558,13 +551,15 @@ app.post('/api/admin/pools/:slug/checkout', async (req, res) => {
 app.post('/api/admin/pools/:slug/checkout/confirm', async (req, res) => {
   const pool = await adminPool(req, res);
   if (!pool) return;
-  if (pool.activated) return res.json({ ok: true, alreadyActive: true });
+  if (pool.activated) {
+    if (await autoDrawIfFull({ query }, pool.id)) notify(pool.slug);
+    return res.json({ ok: true, alreadyActive: true });
+  }
   try {
     const r = await confirmSession(req.body?.sessionId, pool.id);
-    if (r.newlyActivated) {
-      await audit({ query }, pool.id, 'billing', 'activated', { via: 'checkout' });
-      notify(pool.slug);
-    }
+    if (r.newlyActivated) await audit({ query }, pool.id, 'billing', 'activated', { via: 'checkout' });
+    // A board filled before payment draws as soon as it is paid for.
+    if ((await autoDrawIfFull({ query }, pool.id)) || r.newlyActivated) notify(pool.slug);
     res.json({ ok: true });
   } catch (err) {
     bad(res, err.message, 402);
@@ -797,17 +792,18 @@ app.post('/api/admin/pools/:slug/announcements', async (req, res) => {
   const author = cleanText(req.user.name, 60);
   const created = await tx(async (q) => {
     await q.query('UPDATE announcements SET cleared_at = now() WHERE pool_id = $1 AND cleared_at IS NULL', [pool.id]);
-    const { rows } = await q.query('INSERT INTO announcements (pool_id, body, author) VALUES ($1,$2,$3) RETURNING id', [pool.id, body, author]);
+    const { rows } = await q.query(
+      'INSERT INTO announcements (pool_id, body, author, email_pending) VALUES ($1,$2,$3,$4) RETURNING id',
+      [pool.id, body, author, wantsEmail],
+    );
     await audit(q, pool.id, 'commissioner', 'announcement', { email: wantsEmail, chars: body.length });
     return rows[0];
   });
   notify(pool.slug);
   res.json({ ok: true, id: created.id });
   if (wantsEmail) {
-    sendAnnouncementEmails({
-      pool, announcementId: created.id, body, author, replyTo: req.user.email,
-      unsubscribeLinks: (key) => unsubscribeLinks(pool, key), audit, notify,
-    }).catch((err) => console.warn(`[announce] ${pool.slug}: ${err.message}`));
+    sendAnnouncementEmails({ announcementId: created.id, audit, notify })
+      .catch((err) => console.warn(`[announce] ${pool.slug}: ${err.message}`));
   }
 });
 

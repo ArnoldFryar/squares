@@ -144,6 +144,8 @@ async function migrate() {
       sent_at TIMESTAMPTZ,
       PRIMARY KEY (pool_id, kind, ref)
     )`,
+    // When the current send was reserved, so a reservation left behind by a restart can be picked up again.
+    `ALTER TABLE email_log ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ`,
     // Players opt in to commissioner update emails when they claim.
     `ALTER TABLE squares ADD COLUMN IF NOT EXISTS updates_ok BOOLEAN NOT NULL DEFAULT false`,
     `CREATE TABLE IF NOT EXISTS announcements (
@@ -156,6 +158,8 @@ async function migrate() {
       cleared_at TIMESTAMPTZ
     )`,
     `CREATE INDEX IF NOT EXISTS announcements_pool_idx ON announcements(pool_id, created_at DESC)`,
+    // True while an emailed announcement still has players to send to, so a restart can resume it.
+    `ALTER TABLE announcements ADD COLUMN IF NOT EXISTS email_pending BOOLEAN NOT NULL DEFAULT false`,
   ];
   for (const s of stmts) await impl.query(s, []);
 }
